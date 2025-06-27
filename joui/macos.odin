@@ -1,11 +1,23 @@
 package joui
 
+import "core:os"
 import "core:fmt"
 
 import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import NS "core:sys/darwin/Foundation"
+
+foreign import CV "system:CoreVideo.framework"
+
+@(default_calling_convention="c")
+@(link_prefix="CV")
+foreign CV {
+    DisplayLinkCreateWithActiveCGDisplays :: proc (displayLinkOut: ^rawptr) -> i32 ---
+    DisplayLinkSetOutputCallback :: proc (displayLink: rawptr, callback: rawptr, userInfo: rawptr) -> i32 ---
+    DisplayLinkStart :: proc (displayLink: rawptr) -> i32 ---
+}
+
 
 foreign import gl "system:OpenGL.framework"
 
@@ -59,9 +71,6 @@ foreign gl {
 
 @(objc_class="NSOpenGLPixelFormat")
 NSOpenGLPixelFormat :: struct {using _: NS.Object }
-
-@(objc_class="NSTimer")
-NSTimer :: struct {using _: NS.Object }
 
 @(objc_class="CustomOpenGLView")
 CustomOpenGLView :: struct {using _: NS.Object }
@@ -135,7 +144,6 @@ Window :: struct {
 	os_window: ^NS.Window,
 	glView: ^CustomOpenGLView,
 	glContext: ^NS.Object,
-	timer: ^NSTimer,
 
 	// Needed for 2D drawing functions to operate
 	d2_program: u32, // Opengl program for drawing in 2d
@@ -188,10 +196,6 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 	w.position.y = i32(frame.origin.y)
 	w.size.x = i32(frame.size.width)
 	w.size.y = i32(frame.size.height)
-}
-
-timerFired :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, timer: ^intrinsics.objc_object) {
-	context = runtime.default_context()
 }
 
 macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
@@ -302,6 +306,28 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	curr_window.d2_loc_uni_window_size = GetUniformLocation(curr_window.d2_program, "window_size")
 }
 
+mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
+    intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
+}
+
+display_link_cb :: proc "c" (displayLink: rawptr, inNow: rawptr, inOutputTime: rawptr, flagsIn: u64, flagsOut: ^u64, displayLinkContext: rawptr) -> i32 {
+	// This is running in a seperate thread created by the display link functions.
+	// This means we have to use performSelectorOnMainThread. Sadly it can pass
+	// only objects, and I don't want to allocate a "true" object just to send
+	// to setNeedsUpdate. That's why I have a markNeedsDisplay, which takes no
+	// arguments.
+	for _, w in view2window {
+		intrinsics.objc_send(nil, w.glView, 
+            "performSelectorOnMainThread:withObject:waitUntilDone:",
+            intrinsics.objc_find_selector("markNeedsDisplay"),
+            cast(^NS.Object)nil,
+            cast(bool)false
+        )
+	}
+    return 0
+}
+
+
 create_window :: proc(title: string) -> ^Window {
 	if app == nil {
 		app = NS.Application_sharedApplication()
@@ -310,8 +336,8 @@ create_window :: proc(title: string) -> ^Window {
 		// Create a new class derived from NSOpenGLView with 2 methods
 		GlViewClass = NS.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("timerFired:"), auto_cast timerFired, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -323,6 +349,12 @@ create_window :: proc(title: string) -> ^Window {
 			"jouidelegeate",
 			context
 		)
+
+		// TODO what happens with multiple displays? When displays change?
+		display_link: rawptr
+		DisplayLinkCreateWithActiveCGDisplays(&display_link)
+		DisplayLinkSetOutputCallback(display_link, auto_cast display_link_cb, nil)
+		DisplayLinkStart(display_link)
 	}
 
 	os_window := NS.Window_alloc()
@@ -360,7 +392,7 @@ create_window :: proc(title: string) -> ^Window {
 
 	// intrinsics.objc_send(nil, glView, "setNeedsDisplay:", cast(bool)true)
 	os_window->setContentView(auto_cast glView)
-	// os_window->setOpaque(false)
+	os_window->setOpaque(false)
 	// os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
 	// os_window->setTitlebarAppearsTransparent(true)
 
@@ -410,7 +442,6 @@ clear :: proc(color: [4]f32) {
 }
 
 draw_rect :: proc(x, y, w, h: i32, c: [4]f32) {
-	fmt.println(curr_window.size)
 	vertices := [?][2]i32{
 		{x, y},
 		{x, y+h},
@@ -423,7 +454,7 @@ draw_rect :: proc(x, y, w, h: i32, c: [4]f32) {
 	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
 	// BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
 	BufferData(.ARRAY_BUFFER, len(vertices) * size_of([2]i32), &vertices, .STATIC_DRAW); assert(GetError() == 0)
-	VertexAttribPointer(0, 3, .INT, false, size_of([2]i32), 0); assert(GetError() == 0)
+	VertexAttribPointer(0, 2, .INT, false, size_of([2]i32), 0); assert(GetError() == 0)
 	UseProgram(curr_window.d2_program)
 	Uniform2i(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
 	DrawArrays(.TRIANGLES, 0, len(vertices))
