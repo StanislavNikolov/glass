@@ -38,6 +38,20 @@ foreign gl {
 	LinkProgram :: proc(program: u32) ---
 	UseProgram :: proc(program: u32) ---
 
+	GetUniformLocation :: proc(program: u32, name: cstring) -> i32 ---
+	Uniform1f  :: proc(loc: i32, v0: f32) ---
+	Uniform1i  :: proc(loc: i32, v0: i32) ---
+	Uniform1ui :: proc(loc: i32, v0: u32) ---
+	Uniform2f  :: proc(loc: i32, v0, v1: f32) ---
+	Uniform2i  :: proc(loc: i32, v0, v1: i32) ---
+	Uniform2ui :: proc(loc: i32, v0, v1: u32) ---
+	Uniform3f  :: proc(loc: i32, v0, v1, v2: f32) ---
+	Uniform3i  :: proc(loc: i32, v0, v1, v2: i32) ---
+	Uniform3ui :: proc(loc: i32, v0, v1, v2: u32) ---
+	Uniform4f  :: proc(loc: i32, v0, v1, v2, v3: f32) ---
+	Uniform4i  :: proc(loc: i32, v0, v1, v2, v3: i32) ---
+	Uniform4ui :: proc(loc: i32, v0, v1, v2, v3: u32) ---
+
 	DrawArrays :: proc(mode: DrawMode, first: i32, count: u32) ---
 
 	GetError :: proc() -> u32 ---
@@ -123,7 +137,15 @@ Window :: struct {
 	glContext: ^NS.Object,
 	timer: ^NSTimer,
 
+	// Needed for 2D drawing functions to operate
+	d2_program: u32, // Opengl program for drawing in 2d
+	d2_vao: u32,
+	d2_vbo: u32,
+	d2_loc_uni_window_size: i32,
+
 	on_render: callback,
+	position: [2]i32,
+	size: [2]i32,
 }
 
 
@@ -151,30 +173,37 @@ NSOpenGLPixelFormatAttribute :: enum i32 {
 
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect) {
 	curr_window = &view2window[self]
-
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
-
-	// if curr_window.on_render != nil {
-	// 	context = runtime.default_context()
-	// 	curr_window.on_render()
-	// }
-	//
+	if curr_window.on_render != nil {
+		update_window_size_and_position(curr_window)
+		context = runtime.default_context()
+		curr_window.on_render()
+	}
 	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
-	// curr_window.window->setTitle(NS.MakeConstantString("drawRect called!"))
+}
+
+update_window_size_and_position :: proc "contextless" (w: ^Window) {
+	frame := w.os_window->frame()
+	w.position.x = i32(frame.origin.x)
+	w.position.y = i32(frame.origin.y)
+	w.size.x = i32(frame.size.width)
+	w.size.y = i32(frame.size.height)
 }
 
 timerFired :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, timer: ^intrinsics.objc_object) {
 	context = runtime.default_context()
 }
 
-resize :: proc (notif: ^NS.Notification) {
-	// valid := intrinsics.objc_send(NS.BOOL, timer, "isValid")
-	// fmt.println("Resize called", notif, asd, valid)
-	// frame := window->frame()
-	//fmt.println(frame)
+macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
+	notif_window := notif->object()
+	for view, &window in view2window {
+		if window.os_window != notif_window { continue }
+		update_window_size_and_position(curr_window)
+		break
+	}
 }
 
-close :: proc(notif: ^NS.Notification) {
+macos_cb_close :: proc(notif: ^NS.Notification) {
 	context = runtime.default_context()
 }
 
@@ -228,11 +257,14 @@ vao, vbo: u32
 
 vshadercode :: `
 #version 410 core
-layout (location = 0) in vec3 aPos;
+uniform ivec2 window_size;
+layout (location = 0) in ivec2 position; // in window pixel space
 
 void main()
 {
-    gl_Position = vec4(aPos.x, aPos.y, aPos.z, 1.0);
+	float x = mix(-1.0, 1.0, float(position.x)/float(window_size.x));
+	float y = mix(1.0, -1.0, float(position.y)/float(window_size.y));
+    gl_Position = vec4(x, y, 0, 1.0);
 }
 `
 
@@ -247,26 +279,27 @@ void main()
 `
 
 
-prepare_opengl :: proc "c" (self: rawptr, _cmd: rawptr) {
+prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
     glContext := intrinsics.objc_send(^NS.Object, cast(^NS.Object)cast(uintptr)self, "openGLContext")
+	curr_window = &view2window[self]
+	curr_window.d2_program = make_program(vshadercode, fshadercode)
 
-	GenVertexArrays(1, &vao); assert(GetError() == 0)
-	BindVertexArray(vao); assert(GetError() == 0)
-	GenBuffers(1, &vbo); assert(GetError() == 0)
-	BindBuffer(.ARRAY_BUFFER, vbo); assert(GetError() == 0)
+	GenVertexArrays(1, &curr_window.d2_vao); assert(GetError() == 0)
+	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
+	GenBuffers(1, &curr_window.d2_vbo); assert(GetError() == 0)
+	BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
 
-	vertices := [?]f32{
-		-0.5, -0.5, 0.0,
-		0.5, -0.5, 0.0,
-		0.0,  0.5, 0.0
-	};
-	BufferData(.ARRAY_BUFFER, len(vertices) * 4, &vertices, .STATIC_DRAW); assert(GetError() == 0)
-	VertexAttribPointer(0, 3, .FLOAT, false, 3 * size_of(f32), 0); assert(GetError() == 0)
+	// vertices := [?]f32{
+	// 	-0.5, -0.5, 0.0,
+	// 	0.5, -0.5, 0.0,
+	// 	0.0,  0.5, 0.0
+	// };
+	// BufferData(.ARRAY_BUFFER, len(vertices) * 4, &vertices, .STATIC_DRAW); assert(GetError() == 0)
+	VertexAttribPointer(0, 3, .FLOAT, false, 2 * size_of(f32), 0); assert(GetError() == 0)
 	EnableVertexAttribArray(0)
 
-	UseProgram(make_program(vshadercode, fshadercode))
-	DrawArrays(.TRIANGLES, 0, 3)
+	curr_window.d2_loc_uni_window_size = GetUniformLocation(curr_window.d2_program, "window_size")
 }
 
 create_window :: proc(title: string) -> ^Window {
@@ -283,8 +316,9 @@ create_window :: proc(title: string) -> ^Window {
 
 		delegate = NS.window_delegate_register_and_alloc(
 			NS.WindowDelegateTemplate {
-				windowDidResize = resize,
-				windowWillClose = close,
+				windowDidResize = macos_cb_resize_or_move,
+				windowDidMove = macos_cb_resize_or_move,
+				windowWillClose = macos_cb_close,
 			},
 			"jouidelegeate",
 			context
@@ -326,9 +360,9 @@ create_window :: proc(title: string) -> ^Window {
 
 	// intrinsics.objc_send(nil, glView, "setNeedsDisplay:", cast(bool)true)
 	os_window->setContentView(auto_cast glView)
-	// w.window->setOpaque(false)
-	// w.window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
-	// w.window->setTitlebarAppearsTransparent(true)
+	// os_window->setOpaque(false)
+	// os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
+	// os_window->setTitlebarAppearsTransparent(true)
 
 	os_window->makeKeyAndOrderFront(nil)
 
@@ -362,8 +396,6 @@ shape_settings :: [dynamic]ShapeSetting
 
 BLACK :: [4]f32{0, 0, 0, 1}
  BLUE :: [4]f32{0, 0, 1, 1}
-draw_rect :: proc(x, y, w, h: int, c: [4]f32) {
-}
 
 set_title :: proc (w: ^Window, title: string) {
 	s := NS.String_alloc()
@@ -376,3 +408,24 @@ clear :: proc(color: [4]f32) {
 	ClearColor(color.r, color.g, color.b, color.a)
 	Clear(GL_COLOR_BUFFER_BIT)
 }
+
+draw_rect :: proc(x, y, w, h: i32, c: [4]f32) {
+	fmt.println(curr_window.size)
+	vertices := [?][2]i32{
+		{x, y},
+		{x, y+h},
+		{x+w, y+h},
+		{x, y},
+		{x+w, y+h},
+		{x+w, y},
+	}
+
+	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
+	// BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
+	BufferData(.ARRAY_BUFFER, len(vertices) * size_of([2]i32), &vertices, .STATIC_DRAW); assert(GetError() == 0)
+	VertexAttribPointer(0, 3, .INT, false, size_of([2]i32), 0); assert(GetError() == 0)
+	UseProgram(curr_window.d2_program)
+	Uniform2i(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
+	DrawArrays(.TRIANGLES, 0, len(vertices))
+}
+

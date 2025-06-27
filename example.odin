@@ -1,15 +1,19 @@
 package example
 
 import "joui"
+import "core:fmt"
+
+window: ^joui.Window
 
 render :: proc() {
-	joui.clear(joui.BLUE)
-	joui.draw_rect(10, 10, 20, 20, joui.BLACK)
+	fmt.println("user's render:", window.position)
+	joui.clear(joui.BLACK)
+	joui.draw_rect(10, 50, 20, 20, joui.BLACK)
+	joui.draw_rect(00, 00, 20, 20, joui.BLACK)
 }
 
 main :: proc() {
-	window_A := joui.create_window("Hello A!")
-	// window_B := joui.create_window("Hello B!")
-	window_A.on_render = render
+	window = joui.create_window("Joui")
+	window.on_render = render
 	joui.run()
 }
