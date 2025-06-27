@@ -1,17 +1,46 @@
 package joui
 
+import "core:fmt"
+
 import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
-import "core:fmt"
 import NS "core:sys/darwin/Foundation"
 
 foreign import gl "system:OpenGL.framework"
+
 @(default_calling_convention="c")
+@(link_prefix="gl")
 foreign gl {
-	glClearColor :: proc (red, green, blue, alpha: f32) ---
-	glClear :: proc(mask: u32) ---
-    glFlush :: proc() ---
+	ClearColor :: proc (red, green, blue, alpha: f32) ---
+	Clear :: proc(mask: u32) ---
+    Flush :: proc() ---
+
+	GenBuffers :: proc(n: u32, buffers: [^]u32) ---
+	BindBuffer :: proc(target: BufferTarget, buffer: u32) ---
+	BufferData :: proc(target: BufferTarget, size: i64, data: rawptr, usage: BufferUsage) ---
+
+	GenVertexArrays :: proc(n: u32, arrays: [^]u32) ---
+	BindVertexArray :: proc(array: u32) ---
+	VertexAttribPointer :: proc(index: u32, size: i32, type: Type, normalize: bool, stride: u32, offset: u64) ---
+	EnableVertexAttribArray :: proc(index: u32) ---
+
+	CreateShader :: proc(shader_type: ShaderType) -> u32 ---
+	ShaderSource :: proc(shader, count: u32, strings: [^][^]byte, length: [^]i32) ---
+	CompileShader :: proc(shader: u32) ---
+	DeleteShader :: proc(shader: u32) ---
+	GetShaderiv :: proc(shader: u32, pname: ShaderParams, params: rawptr) ---
+	GetProgramiv :: proc(program: u32, pname: ProgramParams, params: rawptr) ---
+	GetShaderInfoLog :: proc(shader, max_length: u32, length: ^u32, infoLog: [^]byte) ---
+	GetProgramInfoLog :: proc(program, max_length: u32, length: ^u32, infoLog: [^]byte) ---
+	CreateProgram :: proc() -> u32 ---
+	AttachShader :: proc(program, shader: u32) ---
+	LinkProgram :: proc(program: u32) ---
+	UseProgram :: proc(program: u32) ---
+
+	DrawArrays :: proc(mode: DrawMode, first: i32, count: u32) ---
+
+	GetError :: proc() -> u32 ---
 }
 
 @(objc_class="NSOpenGLPixelFormat")
@@ -25,6 +54,66 @@ CustomOpenGLView :: struct {using _: NS.Object }
 
 
 GL_COLOR_BUFFER_BIT :: 0x00004000
+
+BufferTarget :: enum u32 {
+	ARRAY_BUFFER = 0x8892,
+	ELEMENT_ARRAY_BUFFER = 0x8893,
+}
+
+BufferUsage :: enum u32 {
+	STREAM_DRAW = 0x88E0,
+	STATIC_DRAW = 0x88E4,
+	DYNAMIC_DRAW = 0x88E8,
+}
+
+ShaderParams :: enum u32 {
+	SHADER_TYPE = 0x8B4F,
+	DELETE_STATUS = 0x8B80,
+	COMPILE_STATUS = 0x8B81,
+	INFO_LOG_LENGTH = 0x8B84,
+	SHADER_SOURCE_LENGTH = 0x8B88,
+}
+
+ProgramParams :: enum u32 {
+	DELETE_STATUS = 0x8B80,
+	LINK_STATUS = 0x8B82,
+	VALIDATE_STATUS = 0x8B83,
+	INFO_LOG_LENGTH = 0x8B84,
+	PROGRAM_BINARY_LENGTH = 0x8741,
+}
+
+ShaderType :: enum u32 {
+	FRAGMENT_SHADER = 0x8B30,
+	VERTEX_SHADER = 0x8B31,
+	COMPUTE_SHADER = 0x91B9,
+}
+
+Type :: enum u32 {
+	BYTE = 5120,
+	UNSIGNED_BYTE = 5121,
+	SHORT = 5122,
+	UNSIGNED_SHORT = 5123,
+	INT = 5124,
+	UNSIGNED_INT = 5125,
+	FLOAT = 5126,
+	HALF_FLOAT = 5131,
+	DOUBLE = 5130,
+}
+
+DrawMode :: enum u32 {
+	POINTS = 0x0000,
+	LINES = 0x0001,
+	LINE_LOOP = 0x0002,
+	LINE_STRIP = 0x0003,
+	TRIANGLES = 0x0004,
+	TRIANGLE_STRIP = 0x0005,
+	TRIANGLE_FAN = 0x0006,
+	LINES_ADJACENCY = 0x000A,
+	LINE_STRIP_ADJACENCY = 0x000B,
+	TRIANGLES_ADJACENCY = 0x000C,
+	TRIANGLE_STRIP_ADJACENCY = 0x000D,
+	PATCHES = 0x000E,
+}
 
 callback :: #type proc()
 
@@ -61,22 +150,21 @@ NSOpenGLPixelFormatAttribute :: enum i32 {
 }
 
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect) {
-	context = runtime.default_context()
 	curr_window = &view2window[self]
 
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
-	fmt.println("HERE", curr_window.on_render)
-	if curr_window.on_render != nil { curr_window.on_render() }
 
-	glClearColor(0.2, 0.3, 0.8, 1.0)
-	glClear(GL_COLOR_BUFFER_BIT)
+	// if curr_window.on_render != nil {
+	// 	context = runtime.default_context()
+	// 	curr_window.on_render()
+	// }
+	//
 	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
 	// curr_window.window->setTitle(NS.MakeConstantString("drawRect called!"))
 }
 
 timerFired :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, timer: ^intrinsics.objc_object) {
 	context = runtime.default_context()
-	fmt.println("timerFired called")
 }
 
 resize :: proc (notif: ^NS.Notification) {
@@ -88,19 +176,97 @@ resize :: proc (notif: ^NS.Notification) {
 
 close :: proc(notif: ^NS.Notification) {
 	context = runtime.default_context()
-	fmt.println("close called")
 }
+
+compile_shader :: proc (type: ShaderType, code: cstring) -> u32 {
+	shader := CreateShader(type)
+	assert(GetError() == 0)
+
+	src := []cstring{code}
+	ShaderSource(shader, 1, auto_cast raw_data(src), nil)
+	assert(GetError() == 0)
+
+	CompileShader(shader)
+	assert(GetError() == 0)
+
+	compile_ok: bool
+	GetShaderiv(shader, .COMPILE_STATUS, &compile_ok)
+	if !compile_ok {
+		compilation_message: [1024]u8
+		GetShaderInfoLog(shader, len(compilation_message), nil, &compilation_message[0])
+		fmt.println("Shader compilation error:")
+		fmt.println(transmute(string)compilation_message[:])
+	}
+
+	return shader
+}
+
+make_program :: proc (vshader: cstring, fshader: cstring) -> u32 {
+	vshader := compile_shader(.VERTEX_SHADER, vshadercode)
+	defer DeleteShader(vshader)
+	fshader := compile_shader(.FRAGMENT_SHADER, fshadercode)
+	defer DeleteShader(fshader)
+
+	program := CreateProgram(); assert(GetError() == 0)
+	AttachShader(program, vshader); assert(GetError() == 0)
+	AttachShader(program, fshader); assert(GetError() == 0)
+	LinkProgram(program); assert(GetError() == 0)
+
+	link_ok: bool
+	GetProgramiv(program, .LINK_STATUS, &link_ok)
+	if !link_ok {
+		compilation_message: [1024]u8
+		GetProgramInfoLog(program, len(compilation_message), nil, &compilation_message[0])
+		fmt.println("Program link error:")
+		fmt.println(transmute(string)compilation_message[:])
+	}
+
+	return program
+}
+
+vao, vbo: u32
+
+vshadercode :: `
+#version 410 core
+layout (location = 0) in vec3 aPos;
+
+void main()
+{
+    gl_Position = vec4(aPos.x, aPos.y, aPos.z, 1.0);
+}
+`
+
+fshadercode :: `
+#version 410 core
+out vec4 FragColor;
+
+void main()
+{
+    FragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f);
+}
+`
+
 
 prepare_opengl :: proc "c" (self: rawptr, _cmd: rawptr) {
 	context = runtime.default_context()
-    fmt.println("OpenGL context prepared")
-	// Get and make context current
     glContext := intrinsics.objc_send(^NS.Object, cast(^NS.Object)cast(uintptr)self, "openGLContext")
-    fmt.println("glContext", glContext)
-    // intrinsics.objc_send(nil, glContext, "makeCurrentContext")
-	// glClearColor(0.2, 0.3, 0.8, 0.2)
-	// glClear(GL_COLOR_BUFFER_BIT)
-	// intrinsics.objc_send(nil, glContext, "flushBuffer")
+
+	GenVertexArrays(1, &vao); assert(GetError() == 0)
+	BindVertexArray(vao); assert(GetError() == 0)
+	GenBuffers(1, &vbo); assert(GetError() == 0)
+	BindBuffer(.ARRAY_BUFFER, vbo); assert(GetError() == 0)
+
+	vertices := [?]f32{
+		-0.5, -0.5, 0.0,
+		0.5, -0.5, 0.0,
+		0.0,  0.5, 0.0
+	};
+	BufferData(.ARRAY_BUFFER, len(vertices) * 4, &vertices, .STATIC_DRAW); assert(GetError() == 0)
+	VertexAttribPointer(0, 3, .FLOAT, false, 3 * size_of(f32), 0); assert(GetError() == 0)
+	EnableVertexAttribArray(0)
+
+	UseProgram(make_program(vshadercode, fshadercode))
+	DrawArrays(.TRIANGLES, 0, 3)
 }
 
 create_window :: proc(title: string) -> ^Window {
@@ -128,6 +294,11 @@ create_window :: proc(title: string) -> ^Window {
 	os_window := NS.Window_alloc()
 	os_window->initWithContentRect({{0,0},{600,500}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
 	os_window->setDelegate(delegate)
+
+	s := NS.String_alloc()
+	s = s->initWithOdinString(title)
+	os_window->setTitle(s)
+	s->release()
 
 	attributes := [?]NSOpenGLPixelFormatAttribute{
         .DoubleBuffer,
@@ -158,9 +329,7 @@ create_window :: proc(title: string) -> ^Window {
 	// w.window->setOpaque(false)
 	// w.window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
 	// w.window->setTitlebarAppearsTransparent(true)
-	s := NS.String_alloc()
-	s = s->initWithOdinString(title)
-	os_window->setTitle(s) // TODO memory leak
+
 	os_window->makeKeyAndOrderFront(nil)
 
 	glContext := intrinsics.objc_send(^NS.Object, glView, "openGLContext")
@@ -182,6 +351,28 @@ run :: proc() {
 on_close :: proc() {
 }
 
-BLACK :: [3]f32{0, 0, 0}
-draw_rect :: proc(x, y, w, h: int, c: [3]f32) {
+ShapeSetting :: struct {
+	points: i32,
+	color: [4]f32,
+	stroked: bool
+}
+
+todo_shapes :: [dynamic][2]f32
+shape_settings :: [dynamic]ShapeSetting
+
+BLACK :: [4]f32{0, 0, 0, 1}
+ BLUE :: [4]f32{0, 0, 1, 1}
+draw_rect :: proc(x, y, w, h: int, c: [4]f32) {
+}
+
+set_title :: proc (w: ^Window, title: string) {
+	s := NS.String_alloc()
+	s = s->initWithOdinString(title)
+	w.os_window->setTitle(s)
+	s->release()
+}
+
+clear :: proc(color: [4]f32) {
+	ClearColor(color.r, color.g, color.b, color.a)
+	Clear(GL_COLOR_BUFFER_BIT)
 }
