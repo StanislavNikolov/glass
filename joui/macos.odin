@@ -327,6 +327,25 @@ display_link_cb :: proc "c" (displayLink: rawptr, inNow: rawptr, inOutputTime: r
     return 0
 }
 
+macos_accepts_first_responder :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsics.objc_selector) -> bool {
+    context = runtime.default_context()
+	fmt.println("asd")
+    return cast(bool)true
+}
+
+macos_cb_keydown :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
+    context = runtime.default_context()
+	// for view, &window in view2window {
+	// 	if view != self { continue }
+	// 	e := intrinsics.objc_send(^NS.Event, window.os_window, "currentEvent")
+	// 	fmt.println(rawptr(e))
+	// 	fmt.println("Found", e->type(), e->characters()->odinString())
+	// }
+	fmt.println("type", event->type())
+	// keycode := event->keyCode()
+	// fmt.println("code", keycode)
+}
+
 
 create_window :: proc(title: string) -> ^Window {
 	if app == nil {
@@ -338,6 +357,9 @@ create_window :: proc(title: string) -> ^Window {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("acceptsFirstResponder"), auto_cast macos_accepts_first_responder, "B@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyDown:"), auto_cast macos_cb_keydown, "v@:@")
+		// NS.class_addMethod(GlViewClass, NS.sel_registerName("keyUp:"), auto_cast macos_cb_keydown, "v@:@")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(

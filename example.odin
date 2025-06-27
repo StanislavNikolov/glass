@@ -9,7 +9,7 @@ window: ^joui.Window
 x: i32 = 0
 
 render :: proc() {
-	fmt.println("user's render:", window.position, x)
+	// fmt.println("user's render:", window.position, x)
 	joui.clear(joui.BLACK)
 	joui.draw_rect(x, 50, 20, 20, joui.BLACK)
 	joui.draw_rect(00, 00, 20, 20, joui.BLACK)
