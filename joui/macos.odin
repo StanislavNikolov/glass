@@ -150,10 +150,13 @@ Window :: struct {
 	d2_vao: u32,
 	d2_vbo: u32,
 	d2_loc_uni_window_size: i32,
+	d2_color: i32,
 
 	on_render: callback,
-	position: [2]i32,
-	size: [2]i32,
+	position: [2]f32,
+	size: [2]f32,
+	mouse: [2]f32,
+	buttons: [3]bool,
 }
 
 
@@ -161,7 +164,7 @@ Window :: struct {
 app: ^NS.Application
 delegate: ^NS.WindowDelegate
 GlViewClass: NS.Class
-view2window: map[^intrinsics.objc_object]Window
+view2window: map[^intrinsics.objc_object]Window // TODO this will invalidate pointers if many windows are created.
 
 // When the OS calls our drawRect function, we detect which window is it
 // about and set this variable accrodingly. This way the user does not need
@@ -183,7 +186,6 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 	curr_window = &view2window[self]
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
 	if curr_window.on_render != nil {
-		update_window_size_and_position(curr_window)
 		context = runtime.default_context()
 		curr_window.on_render()
 	}
@@ -191,11 +193,13 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 }
 
 update_window_size_and_position :: proc "contextless" (w: ^Window) {
-	frame := w.os_window->frame()
-	w.position.x = i32(frame.origin.x)
-	w.position.y = i32(frame.origin.y)
-	w.size.x = i32(frame.size.width)
-	w.size.y = i32(frame.size.height)
+	// The window frame includes the titlebar, the view frame does not.
+	winframe := w.os_window->frame()
+	viewframe := intrinsics.objc_send(NS.Rect, w.glView, "frame")
+	w.position.x = f32(winframe.origin.x)
+	w.position.y = f32(winframe.origin.y)
+	w.size.x = f32(viewframe.size.width)
+	w.size.y = f32(viewframe.size.height)
 }
 
 macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
@@ -261,24 +265,25 @@ vao, vbo: u32
 
 vshadercode :: `
 #version 410 core
-uniform ivec2 window_size;
-layout (location = 0) in ivec2 position; // in window pixel space
+uniform vec2 window_size;
+layout (location = 0) in vec2 position; // in window pixel space
 
 void main()
 {
-	float x = mix(-1.0, 1.0, float(position.x)/float(window_size.x));
-	float y = mix(1.0, -1.0, float(position.y)/float(window_size.y));
+	float x = mix(-1.0, 1.0, position.x/window_size.x);
+	float y = mix(1.0, -1.0, position.y/window_size.y);
     gl_Position = vec4(x, y, 0, 1.0);
 }
 `
 
 fshadercode :: `
 #version 410 core
+uniform vec4 color;
 out vec4 FragColor;
 
 void main()
 {
-    FragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f);
+    FragColor = color;
 }
 `
 
@@ -287,23 +292,17 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
     glContext := intrinsics.objc_send(^NS.Object, cast(^NS.Object)cast(uintptr)self, "openGLContext")
 	curr_window = &view2window[self]
-	curr_window.d2_program = make_program(vshadercode, fshadercode)
+	update_window_size_and_position(curr_window)
 
+	curr_window.d2_program = make_program(vshadercode, fshadercode)
 	GenVertexArrays(1, &curr_window.d2_vao); assert(GetError() == 0)
 	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
 	GenBuffers(1, &curr_window.d2_vbo); assert(GetError() == 0)
 	BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
-
-	// vertices := [?]f32{
-	// 	-0.5, -0.5, 0.0,
-	// 	0.5, -0.5, 0.0,
-	// 	0.0,  0.5, 0.0
-	// };
-	// BufferData(.ARRAY_BUFFER, len(vertices) * 4, &vertices, .STATIC_DRAW); assert(GetError() == 0)
-	VertexAttribPointer(0, 3, .FLOAT, false, 2 * size_of(f32), 0); assert(GetError() == 0)
 	EnableVertexAttribArray(0)
 
 	curr_window.d2_loc_uni_window_size = GetUniformLocation(curr_window.d2_program, "window_size")
+	curr_window.d2_color = GetUniformLocation(curr_window.d2_program, "color")
 }
 
 mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
@@ -327,13 +326,11 @@ display_link_cb :: proc "c" (displayLink: rawptr, inNow: rawptr, inOutputTime: r
     return 0
 }
 
-macos_accepts_first_responder :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsics.objc_selector) -> bool {
-    context = runtime.default_context()
-	fmt.println("asd")
+macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsics.objc_selector) -> bool {
     return cast(bool)true
 }
 
-macos_cb_keydown :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
+macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
     context = runtime.default_context()
 	// for view, &window in view2window {
 	// 	if view != self { continue }
@@ -341,25 +338,52 @@ macos_cb_keydown :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.obj
 	// 	fmt.println(rawptr(e))
 	// 	fmt.println("Found", e->type(), e->characters()->odinString())
 	// }
-	fmt.println("type", event->type())
+	fmt.println("type", event->type(), event->characters()->odinString(), event->modifierFlags())
 	// keycode := event->keyCode()
 	// fmt.println("code", keycode)
 }
 
+macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
+    context = runtime.default_context()
+	for view, &window in view2window {
+		if view != self { continue }
+		curr_window = &window
+	}
+	pos := event->locationInWindow()
+	curr_window.mouse = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
+	type := event->type()
+	fmt.println("macos_cb_mouse", event->locationInWindow(), curr_window.size, curr_window.mouse)
+	if type == .LeftMouseDown  { curr_window.buttons[0] = true }
+	if type == .LeftMouseUp    { curr_window.buttons[0] = false }
+	if type == .OtherMouseDown { curr_window.buttons[1] = true }
+	if type == .OtherMouseUp   { curr_window.buttons[1] = false }
+	if type == .RightMouseDown { curr_window.buttons[2] = true }
+	if type == .RightMouseUp   { curr_window.buttons[2] = false }
+	// fmt.println("type", event->type(), event->buttonMask(), event->locationInWindow())
+	// fmt.println(curr_window.position)
+}
 
-create_window :: proc(title: string) -> ^Window {
+create_window :: proc(title: string, width, height: f32) -> ^Window {
 	if app == nil {
-		app = NS.Application_sharedApplication()
+		app = NS.Application_sharedApplication() // Slow! 50+ ms
 		NS.Application_setActivationPolicy(app, .Regular)
 
-		// Create a new class derived from NSOpenGLView with 2 methods
+		// Create a new class derived from NSOpenGLView.
 		GlViewClass = NS.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("acceptsFirstResponder"), auto_cast macos_accepts_first_responder, "B@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyDown:"), auto_cast macos_cb_keydown, "v@:@")
-		// NS.class_addMethod(GlViewClass, NS.sel_registerName("keyUp:"), auto_cast macos_cb_keydown, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyDown:"), auto_cast macos_cb_key, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyUp:"), auto_cast macos_cb_key, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("rightMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("rightMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -380,8 +404,18 @@ create_window :: proc(title: string) -> ^Window {
 	}
 
 	os_window := NS.Window_alloc()
-	os_window->initWithContentRect({{0,0},{600,500}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
+	os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
+
+	screen := intrinsics.objc_send(^NS.Screen, os_window, "screen")
+	screen_size := screen->visibleFrame().size
+	fmt.println(screen_size)
+	center := NS.Point{
+		(screen_size.width - NS.Float(width))/2,
+		(screen_size.height - NS.Float(height))/2
+	}
+	intrinsics.objc_send(nil, os_window, "setFrameOrigin:", center)
 	os_window->setDelegate(delegate)
+	intrinsics.objc_send(nil, os_window, "setAcceptsMouseMovedEvents:", cast(bool)true)
 
 	s := NS.String_alloc()
 	s = s->initWithOdinString(title)
@@ -463,8 +497,8 @@ clear :: proc(color: [4]f32) {
 	Clear(GL_COLOR_BUFFER_BIT)
 }
 
-draw_rect :: proc(x, y, w, h: i32, c: [4]f32) {
-	vertices := [?][2]i32{
+draw_rect :: proc(x, y, w, h: f32, c: [4]f32) {
+	vertices := [?][2]f32{
 		{x, y},
 		{x, y+h},
 		{x+w, y+h},
@@ -475,10 +509,11 @@ draw_rect :: proc(x, y, w, h: i32, c: [4]f32) {
 
 	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
 	// BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
-	BufferData(.ARRAY_BUFFER, len(vertices) * size_of([2]i32), &vertices, .STATIC_DRAW); assert(GetError() == 0)
-	VertexAttribPointer(0, 2, .INT, false, size_of([2]i32), 0); assert(GetError() == 0)
+	BufferData(.ARRAY_BUFFER, len(vertices) * size_of([2]f32), &vertices, .STATIC_DRAW); assert(GetError() == 0)
+	VertexAttribPointer(0, 2, .FLOAT, false, size_of([2]f32), 0); assert(GetError() == 0)
 	UseProgram(curr_window.d2_program)
-	Uniform2i(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
+	Uniform2f(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
+	Uniform4f(curr_window.d2_color, c.r, c.g, c.b, c.a)
 	DrawArrays(.TRIANGLES, 0, len(vertices))
 }
 
