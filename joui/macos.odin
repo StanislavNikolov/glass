@@ -188,6 +188,7 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 	if curr_window.on_render != nil {
 		context = runtime.default_context()
 		curr_window.on_render()
+		flush()
 	}
 	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
 }
@@ -267,23 +268,27 @@ vshadercode :: `
 #version 410 core
 uniform vec2 window_size;
 layout (location = 0) in vec2 position; // in window pixel space
+layout (location = 1) in uvec4 color;
+
+out vec4 fcolor;
 
 void main()
 {
 	float x = mix(-1.0, 1.0, position.x/window_size.x);
 	float y = mix(1.0, -1.0, position.y/window_size.y);
     gl_Position = vec4(x, y, 0, 1.0);
+	fcolor = vec4(color) / 255.0;
 }
 `
 
 fshadercode :: `
 #version 410 core
-uniform vec4 color;
+in vec4 fcolor;
 out vec4 FragColor;
 
 void main()
 {
-    FragColor = color;
+    FragColor = fcolor;
 }
 `
 
@@ -299,7 +304,10 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
 	GenBuffers(1, &curr_window.d2_vbo); assert(GetError() == 0)
 	BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
+	VertexAttribPointer(0, 2, .FLOAT, false, size_of(ShapePoint), 0); assert(GetError() == 0)
+	VertexAttribPointer(1, 4, .UNSIGNED_BYTE, false, size_of(ShapePoint), 2*size_of(f32)); assert(GetError() == 0)
 	EnableVertexAttribArray(0)
+	EnableVertexAttribArray(1)
 
 	curr_window.d2_loc_uni_window_size = GetUniformLocation(curr_window.d2_program, "window_size")
 	curr_window.d2_color = GetUniformLocation(curr_window.d2_program, "color")
@@ -344,23 +352,20 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_se
 }
 
 macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
-    context = runtime.default_context()
 	for view, &window in view2window {
 		if view != self { continue }
 		curr_window = &window
 	}
 	pos := event->locationInWindow()
 	curr_window.mouse = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
+
 	type := event->type()
-	fmt.println("macos_cb_mouse", event->locationInWindow(), curr_window.size, curr_window.mouse)
 	if type == .LeftMouseDown  { curr_window.buttons[0] = true }
 	if type == .LeftMouseUp    { curr_window.buttons[0] = false }
 	if type == .OtherMouseDown { curr_window.buttons[1] = true }
 	if type == .OtherMouseUp   { curr_window.buttons[1] = false }
 	if type == .RightMouseDown { curr_window.buttons[2] = true }
 	if type == .RightMouseUp   { curr_window.buttons[2] = false }
-	// fmt.println("type", event->type(), event->buttonMask(), event->locationInWindow())
-	// fmt.println(curr_window.position)
 }
 
 create_window :: proc(title: string, width, height: f32) -> ^Window {
@@ -408,7 +413,6 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 
 	screen := intrinsics.objc_send(^NS.Screen, os_window, "screen")
 	screen_size := screen->visibleFrame().size
-	fmt.println(screen_size)
 	center := NS.Point{
 		(screen_size.width - NS.Float(width))/2,
 		(screen_size.height - NS.Float(height))/2
@@ -441,7 +445,7 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 		^CustomOpenGLView,
 		intrinsics.objc_send(^CustomOpenGLView, cast(^NS.Object)cast(uintptr)GlViewClass, "alloc"),
 		"initWithFrame:pixelFormat:",
-		NS.Rect{{200,0},{600,500}},
+		NS.Rect{{0,0},{0,0}},
 		pixFmt,
 	)
 	assert(glView != nil, "Failed to init OpenGLView")
@@ -460,6 +464,7 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 		os_window=os_window,
 		glView=glView,
 		glContext=glContext,
+		size=[2]f32{width, height}
 	}
 
 	return &view2window[glView]
@@ -473,18 +478,6 @@ run :: proc() {
 on_close :: proc() {
 }
 
-ShapeSetting :: struct {
-	points: i32,
-	color: [4]f32,
-	stroked: bool
-}
-
-todo_shapes :: [dynamic][2]f32
-shape_settings :: [dynamic]ShapeSetting
-
-BLACK :: [4]f32{0, 0, 0, 1}
- BLUE :: [4]f32{0, 0, 1, 1}
-
 set_title :: proc (w: ^Window, title: string) {
 	s := NS.String_alloc()
 	s = s->initWithOdinString(title)
@@ -492,28 +485,46 @@ set_title :: proc (w: ^Window, title: string) {
 	s->release()
 }
 
-clear :: proc(color: [4]f32) {
-	ClearColor(color.r, color.g, color.b, color.a)
+clear_background :: proc(color: [4]u8) {
+	ClearColor(f32(color.r), f32(color.g), f32(color.b), f32(color.a))
 	Clear(GL_COLOR_BUFFER_BIT)
 }
 
-draw_rect :: proc(x, y, w, h: f32, c: [4]f32) {
-	vertices := [?][2]f32{
-		{x, y},
-		{x, y+h},
-		{x+w, y+h},
-		{x, y},
-		{x+w, y+h},
-		{x+w, y},
-	}
-
-	BindVertexArray(curr_window.d2_vao); assert(GetError() == 0)
-	// BindBuffer(.ARRAY_BUFFER, curr_window.d2_vbo); assert(GetError() == 0)
-	BufferData(.ARRAY_BUFFER, len(vertices) * size_of([2]f32), &vertices, .STATIC_DRAW); assert(GetError() == 0)
-	VertexAttribPointer(0, 2, .FLOAT, false, size_of([2]f32), 0); assert(GetError() == 0)
-	UseProgram(curr_window.d2_program)
-	Uniform2f(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
-	Uniform4f(curr_window.d2_color, c.r, c.g, c.b, c.a)
-	DrawArrays(.TRIANGLES, 0, len(vertices))
+Shape:: struct {
+	num_points: u32,
 }
 
+ShapePoint :: struct {
+	x, y: f32,
+	r, g, b, a: u8,
+}
+
+todo_shapes: [dynamic]f32
+points: [1000]ShapePoint
+free_points := points[:]
+
+BLACK :: [4]u8{  0,   0,   0, 255}
+  RED :: [4]u8{255,   0,   0, 255}
+GREEN :: [4]u8{  0, 255,   0, 255}
+ BLUE :: [4]u8{  0,   0, 255, 255}
+
+
+draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
+	if len(free_points) < 6 { flush() }
+	free_points[0] = {x, y, c.r, c.g, c.b, c.a}
+	free_points[1] = {x, y+h, c.r, c.g, c.b, c.a}
+	free_points[2] = {x+w, y+h, c.r, c.g, c.b, c.a}
+	free_points[3] = {x, y, c.r, c.g, c.b, c.a}
+	free_points[4] = {x+w, y+h, c.r, c.g, c.b, c.a}
+	free_points[5] = {x+w, y, c.r, c.g, c.b, c.a}
+	free_points = free_points[6:]
+}
+
+flush :: proc() {
+	BindVertexArray(curr_window.d2_vao)
+	BufferData(.ARRAY_BUFFER, i64(len(points)-len(free_points)) * size_of(ShapePoint), &points, .DYNAMIC_DRAW); assert(GetError() == 0)
+	UseProgram(curr_window.d2_program)
+	Uniform2f(curr_window.d2_loc_uni_window_size, curr_window.size.x, curr_window.size.y)
+	DrawArrays(.TRIANGLES, 0, u32(len(points)-len(free_points)))
+	free_points = points[:]
+}
