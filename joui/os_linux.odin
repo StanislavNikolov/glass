@@ -1,8 +1,10 @@
 package joui
 
+import "core:fmt"
 import "core:dynlib"
 import "base:runtime"
 import "vendor:egl"
+import gl "vendor:OpenGL"
 
 _Window :: struct {
 }
@@ -12,7 +14,6 @@ We are dynamically loading libwayland-client when we detect wayland running.
 It should come preinstalled by the OS, besides reimplementing the wire protocol
 would be thousands of lines of code.
 
-EGL?
 Short term todo - remove dependecies to wl_registry_interface, wl_compositor_interface, wl_surface_interface
 Long term todo - implement the wayland protocol
 */
@@ -75,6 +76,7 @@ proxy_marshal_flags:       #type proc "c" (proxy: rawptr, opcode: u32, interface
 proxy_get_version:         #type proc "c" (proxy: rawptr) -> u32
 proxy_add_listener:        #type proc "c" (proxy: rawptr, implementation: rawptr, data: rawptr) -> i32
 display_roundtrip:         #type proc "c" (display: rawptr) -> i32
+egl_window_create:         #type proc "c" (surface: rawptr, width, height: i32) -> rawptr
 
 Registry_Listener :: struct {
     global: proc "c" (data: rawptr, registry: rawptr, name: u32, interface: cstring, version: u32),
@@ -104,27 +106,29 @@ display_get_registry :: proc(display: rawptr) -> rawptr {
     return proxy_marshal_constructor(display, 1/*WL_DISPLAY_GET_REGISTRY*/, wl_registry_interface, nil)
 }
 
-@(link_prefix="egl")
-foreign egl {
-    GetDisplay :: proc(display: rawptr) -> rawptr ---
-    Initialize :: proc(dpy: rawptr, major, minor: ^i32) -> u32 ---
-	ChooseConfig :: proc(dpy: rawptr, attribs: [^]i32, configs: [^]rawptr, config_cnt: i32, num_configs: ^i32) -> i32 ---
-    CreateWindowSurface :: proc(dpy: rawptr, config: rawptr, win: rawptr, attrib_list: [^]i32) -> rawptr ---
-    CreateContext :: proc(dpy: rawptr, config: rawptr, share: rawptr, attrib_list: [^]i32) -> rawptr ---
-    MakeCurrent :: proc(dpy: rawptr, draw, read: rawptr, ctx: rawptr) -> u32 ---
-    SwapBuffers :: proc(dpy: rawptr, surface: rawptr) -> u32 ---
-}
-foreign egl {
-	eglGetError :: proc() -> i32 ---
+egl_set_proc_address :: proc(ptr: ^rawptr, name: cstring) {
+	ptr^ = egl.GetProcAddress(name)
 }
 
-import "core:fmt"
+wm_base_listener :: struct {
+	ping : proc "c" (data: rawptr, wm_base: rawptr, serial_: uint),
+}
+
+wm_base_ping :: proc "c" (data: rawptr, wm_base: rawptr, serial: uint) {
+	context = runtime.default_context()
+	fmt.println("wm_base_ping:", serial)
+	proxy_marshal_flags(wm_base, 3/*WM_BASE_PONG*/, nil, proxy_get_version(wm_base), 0, serial)
+	// TODO pong
+}
+
+
 w: Window
 create_window :: proc (title: string, width, height: f32) -> ^Window {
 	waylib, ok := dynlib.load_library("libwayland-client.so")
 	assert(ok, dynlib.last_error())
 	display_connect = auto_cast dynlib.symbol_address(waylib, "wl_display_connect")
 	display_dispatch = auto_cast dynlib.symbol_address(waylib, "wl_display_dispatch")
+	//display_dispatch_pending = auto_cast dynlib.symbol_address(waylib, "wl_display_dispatch_pending")
 	proxy_marshal_constructor = auto_cast dynlib.symbol_address(waylib, "wl_proxy_marshal_constructor")
 	proxy_marshal_flags = auto_cast dynlib.symbol_address(waylib, "wl_proxy_marshal_flags")
 	proxy_add_listener = auto_cast dynlib.symbol_address(waylib, "wl_proxy_add_listener")
@@ -136,6 +140,7 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 
 	wayegl, ok2 := dynlib.load_library("libwayland-egl.so")
 	assert(ok2, dynlib.last_error())
+	egl_window_create = auto_cast dynlib.symbol_address(wayegl, "wl_egl_window_create")
 
 	asdf := [?]^wl_interface{&xdg_toplevel_interface}
 
@@ -205,6 +210,9 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 	display_roundtrip(display)
 	assert(compositor != nil && xdg_wm_base != nil)
 
+	wm_base_listener := wm_base_listener{wm_base_ping}
+	proxy_add_listener(xdg_wm_base, &wm_base_listener, nil)
+
     surface := proxy_marshal_constructor(compositor, 0/*WL_COMPOSITOR_CREATE_SURFACE*/, wl_surface_interface, nil)
     assert(surface != nil, "Failed to create surface")
 
@@ -220,19 +228,31 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 	// TODO add surface listener
 	// TODO add toplevel listener
 
-	egl_display := GetDisplay(display)
-	assert(Initialize(egl_display, nil, nil) == 1, "EGL Initialize failed")
+	egl_window := egl_window_create(surface, 100, 100)
+
+	egl_display := egl.GetDisplay(cast(egl.NativeDisplayType)display)
+	assert(egl.Initialize(egl_display, nil, nil) == true, "EGL Initialize failed")
 
 	attribs := [?]i32{
 		0x3040 /*EGL_RENDERABLE_TYPE*/, 0x0008 /*EGL_OPENGL_BIT*/,
 		0x3038 /*EGL_NONE*/
 	};
 
-	egl_config: rawptr
+	egl_config: egl.Config
 	returned: i32
-	assert(ChooseConfig(egl_display, &attribs[0], &egl_config, 1, &returned) == 1, "EGL ChooseConfig failed")
+	assert(egl.ChooseConfig(egl_display, &attribs[0], &egl_config, 1, &returned) == true, "EGL ChooseConfig failed")
 
-	//CreateWindowSurface(egl_display, egl_config, egl_
+	egl_surface := egl.CreateWindowSurface(egl_display, egl_config, cast(egl.NativeWindowType)egl_window, nil)
+
+	egl_context := egl.CreateContext(egl_display, egl_config, egl.NO_CONTEXT, nil)
+
+	assert(egl.MakeCurrent(egl_display, egl_surface, egl_surface, egl_context) == true, "EGL MakeCurrent failed")
+
+	gl.load_up_to(4, 1, auto_cast egl_set_proc_address)
+
+	gl.ClearColor(0.2, 0.5, 0.3, 1.0)
+	gl.Clear(gl.COLOR_BUFFER_BIT)
+	egl.SwapBuffers(egl_display, egl_surface)
 
 	fmt.println("looping")
 	for display_dispatch(display) != -1 {}
