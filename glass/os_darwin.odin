@@ -5,17 +5,10 @@ import "core:os"
 import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
+import "core:dynlib"
 import NS "core:sys/darwin/Foundation"
-
-foreign import CV "system:CoreVideo.framework"
-
-@(default_calling_convention="c")
-@(link_prefix="CV")
-foreign CV {
-    DisplayLinkCreateWithActiveCGDisplays :: proc (displayLinkOut: ^rawptr) -> i32 ---
-    DisplayLinkSetOutputCallback :: proc (displayLink: rawptr, callback: rawptr, userInfo: rawptr) -> i32 ---
-    DisplayLinkStart :: proc (displayLink: rawptr) -> i32 ---
-}
+import CV "vendor:darwin/CoreVideo"
+import gl "vendor:OpenGL"
 
 @(objc_class="NSOpenGLPixelFormat")
 NSOpenGLPixelFormat :: struct {using _: NS.Object }
@@ -52,7 +45,6 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 	if curr_window.on_render != nil {
 		context = runtime.default_context()
 		curr_window.on_render()
-		flush()
 	}
 	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
 }
@@ -84,7 +76,9 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
 	curr_window = &view2window[self]
 	update_window_size_and_position(curr_window)
-	prepare_2d_drawing(curr_window)
+	if curr_window.setup != nil {
+		curr_window.setup()
+	}
 }
 
 mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
@@ -142,6 +136,11 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_
 	if type == .RightMouseUp   { curr_window.buttons[2] = false }
 }
 
+opengl_lib: dynlib.Library
+set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
+	ptr^ = dynlib.symbol_address(opengl_lib, string(name))
+}
+
 create_window :: proc(title: string, width, height: f32) -> ^Window {
 	if app == nil {
 		app = NS.Application_sharedApplication() // Slow! 50+ ms
@@ -176,10 +175,15 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 		)
 
 		// TODO what happens with multiple displays? When displays change?
-		display_link: rawptr
-		DisplayLinkCreateWithActiveCGDisplays(&display_link)
-		DisplayLinkSetOutputCallback(display_link, auto_cast display_link_cb, nil)
-		DisplayLinkStart(display_link)
+
+		display_link: CV.DisplayLinkRef
+		CV.DisplayLinkCreateWithActiveCGDisplays(&display_link)
+		CV.DisplayLinkSetOutputCallback(display_link, auto_cast display_link_cb, nil)
+		CV.DisplayLinkStart(display_link)
+
+		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
+		gl.load_up_to(4, 1, auto_cast set_proc_addr)
+		dynlib.unload_library(opengl_lib)
 	}
 
 	os_window := NS.Window_alloc()

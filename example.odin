@@ -3,13 +3,16 @@ package example
 import "core:fmt"
 import "core:math/rand"
 import "core:time"
+import "core:log"
 
 import "glass"
 import gl "vendor:OpenGL"
 
 times: [dynamic]time.Time
+window: ^glass.Window
 
 N :: 100
+loc_window_size: i32
 box_positions: [N][2]f32
 box_colors: [N][4]u8
 
@@ -18,17 +21,29 @@ ShapePoint :: struct {
 	r, g, b, a: u8,
 }
 
+draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
+	buffer: [6]ShapePoint
+	buffer[0] = {x, y, c.r, c.g, c.b, c.a}
+	buffer[1] = {x, y+h, c.r, c.g, c.b, c.a}
+	buffer[2] = {x+w, y+h, c.r, c.g, c.b, c.a}
+	buffer[3] = {x, y, c.r, c.g, c.b, c.a}
+	buffer[4] = {x+w, y+h, c.r, c.g, c.b, c.a}
+	buffer[5] = {x+w, y, c.r, c.g, c.b, c.a}
+	gl.BufferData(gl.ARRAY_BUFFER, 6 * size_of(ShapePoint), &buffer, gl.DYNAMIC_DRAW);
+	gl.DrawArrays(gl.TRIANGLES, 0, 6)
+}
+
 render :: proc() {
 	gl.ClearColor(0.2, 0.8, 0.3, 1.0)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
-	// fmt.println("user's render:", window.position, x)
-	// joui.clear_background(joui.BLUE)
+	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 
-	// for i in 0..<len(box_positions) {
-	// 	joui.draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
-	// }
-	// color := joui.RED if window.buttons[0] else joui.BLUE
-	// joui.draw_rect(window.mouse.x-10, window.mouse.y-10, 20, 20, color)
+	for i in 0..<len(box_positions) {
+		draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
+	}
+	color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
+	draw_rect(window.mouse.x-10, window.mouse.y-10, 20, 20, color)
+
 	now := time.now()
 	append(&times, now)
 	for time.diff(times[0], now)  > time.Second {
@@ -73,20 +88,24 @@ prep_box_drawing :: proc() {
 		FragColor = fcolor;
 	}
 	`
-	fmt.println("ASD")
 
 	program, ok := gl.load_shaders_source(vertex_shader_code, fragment_shader_code)
 	gl.UseProgram(program)
-
+	loc_window_size = gl.GetUniformLocation(program, "window_size")
 }
 
 main :: proc() {
+	context.logger = log.create_console_logger()
+
 	/* Glass will do all the OS-specific stuff needed to create a window */
-	window := glass.create_window("Glass", 1200, 800)
+	window = glass.create_window("Glass", 1200, 800)
 
 	/* This will be called with at the display's refresh rate. It might
 	 * change if the user moves the window to a different display */
 	window.on_render = render
+
+	/* Called once when the opengl context is aquired. Compile your shaders */
+	window.setup = prep_box_drawing
 
 	for &p in box_positions {
 		p.x = rand.float32_range(0, window.size.x)
@@ -96,9 +115,7 @@ main :: proc() {
 		_ = rand.read(c[:])
 	}
 
-	prep_box_drawing()
-
 	/* OS-specific event loop. Window's size, keyboard and mouse state will be
-	 * update before calling your render. */
+	 * updated before calling your render. */
 	glass.run()
 }
