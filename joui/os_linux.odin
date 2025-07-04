@@ -27,35 +27,6 @@ message :: struct {
 // Interface symbols loaded from libwayland
 wl_registry_interface, wl_compositor_interface, wl_surface_interface: ^wl_interface
 
-xdg_shell_types := []^wl_interface {
-	/* 0 */ nil,
-//	/* 1 */ nil,
-//	/* 2 */ nil,
-//	/* 3 */ nil,
-//	/* 4 */ &positioner_interface,
-//	/* 5 */ &surface_interface,
-//	/* 6 */ &wl.surface_interface,
-//	/* 7 */ &toplevel_interface,
-//	/* 8 */ &popup_interface,
-//	/* 9 */ &surface_interface,
-//	/*10 */ &positioner_interface,
-//	/*11 */ &toplevel_interface,
-//	/*12 */ &wl.seat_interface,
-//	/*13 */ nil,
-//	/*14 */ nil,
-//	/*15 */ nil,
-//	/*16 */ &wl.seat_interface,
-//	/*17 */ nil,
-//	/*18 */ &wl.seat_interface,
-//	/*19 */ nil,
-//	/*20 */ nil,
-//	/*21 */ &wl.output_interface,
-//	/*22 */ &wl.seat_interface,
-//	/*23 */ nil,
-//	/*24 */ &positioner_interface,
-//	/*25 */ nil,
-}
-
 wl_interface :: struct {
    name: cstring,
    version: i32,
@@ -65,9 +36,15 @@ wl_interface :: struct {
    events: [^]message,
 }
 
+array :: struct {
+   size: i64,
+   alloc: i64,
+   data: rawptr
+}
+
 display, registry, compositor, xdg_wm_base: rawptr
 
-xdg_wm_base_interface, xdg_toplevel_interface: wl_interface
+xdg_wm_base_interface, xdg_surface_interface, xdg_toplevel_interface, xdg_positioner_interface: wl_interface
 
 display_connect:           #type proc "c" (name: cstring) -> rawptr
 display_dispatch:          #type proc "c" (display: rawptr) -> i32
@@ -83,8 +60,24 @@ Registry_Listener :: struct {
     global_remove: proc "c" (data: rawptr, registry: rawptr, name: u32),
 }
 
+wm_base_listener :: struct {
+	ping : proc "c" (data: rawptr, wm_base: rawptr, serial_: uint),
+}
+
+Surface_listener :: struct {
+	configure : proc "c" (data: rawptr, surface: rawptr, serial_: uint),
+}
+
+Toplevel_listener :: struct {
+	configure : proc "c" (data: rawptr, toplevel: rawptr, width_: int, height_: int, states: array),
+	close : proc "c" (data: rawptr, toplevel: rawptr),
+	configure_bounds : proc "c" (data: rawptr, toplevel: rawptr, width_: int, height: int),
+	wm_capabilities : proc "c" (data: rawptr, toplevel: rawptr, capabilities: array),
+}
+
+
 // Registry global handler
-handle_global :: proc "c" (data: rawptr, registry: rawptr, name: u32, interface: cstring, version: u32) {
+cb_registry_global_add :: proc "c" (data: rawptr, registry: rawptr, name: u32, interface: cstring, version: u32) {
     context = runtime.default_context()
 	// fmt.println("Handle_global called", registry, name, interface, version)
     
@@ -92,38 +85,127 @@ handle_global :: proc "c" (data: rawptr, registry: rawptr, name: u32, interface:
         compositor = proxy_marshal_constructor(registry, 0, wl_compositor_interface, name, wl_compositor_interface.name, version)
         fmt.println("Got compositor")
 	} else if interface == "xdg_wm_base" {
-		// TODO add wm_base_listener
         xdg_wm_base = proxy_marshal_constructor(registry, 0, &xdg_wm_base_interface, name, xdg_wm_base_interface.name, version)
         fmt.println("Got xdg_wm_base")
     }
 }
 
-handle_global_remove :: proc "c" (data: rawptr, registry: rawptr, name: u32) {
+cb_registry_global_remove :: proc "c" (data: rawptr, registry: rawptr, name: u32) {
     // Handle global removal if needed
 }
 
-display_get_registry :: proc(display: rawptr) -> rawptr {
-    return proxy_marshal_constructor(display, 1/*WL_DISPLAY_GET_REGISTRY*/, wl_registry_interface, nil)
+cb_wm_base_ping :: proc "c" (data: rawptr, wm_base: rawptr, serial: uint) {
+	proxy_marshal_flags(wm_base, 3/*WM_BASE_PONG*/, nil, proxy_get_version(wm_base), 0, serial)
 }
+
+cb_surface_configure :: proc "c" (data: rawptr, surface: rawptr, serial: uint) {
+	context = runtime.default_context()
+	fmt.println("surface_configure:", serial)
+}
+
+cb_toplevel_configure :: proc "c" (data: rawptr, toplevel: rawptr, width, height: int, states: array) {
+	context = runtime.default_context()
+	// TODO send ack_configure 
+	fmt.println("toplevel_configure:", width, height, states)
+}
+
+cb_toplevel_close :: proc "c" (data: rawptr, toplevel: rawptr) {
+	context = runtime.default_context()
+	fmt.println("toplevel_close")
+}
+
+cb_toplevel_configure_bounds :: proc "c" (data: rawptr, toplevel: rawptr, width, height: int) {
+	context = runtime.default_context()
+	fmt.println("toplevel_configure:", width, height)
+}
+
 
 egl_set_proc_address :: proc(ptr: ^rawptr, name: cstring) {
 	ptr^ = egl.GetProcAddress(name)
 }
 
-wm_base_listener :: struct {
-	ping : proc "c" (data: rawptr, wm_base: rawptr, serial_: uint),
+// types := [?]^wl_interface{&xdg_toplevel_interface, &xdg_positioner_interface}
+
+xdg_shell_types := []^wl_interface {
+	nil,
+	nil,
+	nil,
+	nil,
+	nil, // &positioner_interface,
+	&xdg_surface_interface,
+	wl_surface_interface,
+	&xdg_toplevel_interface,
+	nil, // &popup_interface,
+	&xdg_surface_interface,
+	nil, // &positioner_interface,
+	&xdg_toplevel_interface,
+	nil, //wl_seat_interface,
+	nil,
+	nil,
+	nil,
+	nil, //&wl.seat_interface,
+	nil,
+	nil, //&wl.seat_interface,
+	nil,
+	nil,
+	nil, //&wl.output_interface,
+	nil, //&wl.seat_interface,
+	nil,
+	nil, //&positioner_interface,
+	nil,
 }
 
-wm_base_ping :: proc "c" (data: rawptr, wm_base: rawptr, serial: uint) {
-	context = runtime.default_context()
-	fmt.println("wm_base_ping:", serial)
-	proxy_marshal_flags(wm_base, 3/*WM_BASE_PONG*/, nil, proxy_get_version(wm_base), 0, serial)
-	// TODO pong
+xdg_surface_requests := []message {
+	{"destroy", "", raw_data(xdg_shell_types)[0:]},
+	{"get_toplevel", "n", raw_data(xdg_shell_types)[7:]},
+	{"get_popup", "n?oo", raw_data(xdg_shell_types)[8:]},
+	{"set_window_geometry", "iiii", raw_data(xdg_shell_types)[0:]},
+	{"ack_configure", "u", raw_data(xdg_shell_types)[0:]},
+}
+
+xdg_surface_events := []message {
+	{"configure", "u", raw_data(xdg_shell_types)[0:]},
+}
+
+xdg_wm_base_requests := []message {
+	{"destroy", "", raw_data(xdg_shell_types)[0:]},
+	{"create_positioner", "n", raw_data(xdg_shell_types)[4:]},
+	{"get_xdg_surface", "no", raw_data(xdg_shell_types)[5:]},
+	{"pong", "u", raw_data(xdg_shell_types)[0:]},
+}
+
+xdg_wm_base_events := []message {
+	{"ping", "u", raw_data(xdg_shell_types)[0:]},
+}
+
+xdg_toplevel_requests := []message {
+	{"destroy", "", raw_data(xdg_shell_types)[0:]},
+	{"set_parent", "?o", raw_data(xdg_shell_types)[11:]},
+	{"set_title", "s", raw_data(xdg_shell_types)[0:]},
+	{"set_app_id", "s", raw_data(xdg_shell_types)[0:]},
+	{"show_window_menu", "ouii", raw_data(xdg_shell_types)[12:]},
+	{"move", "ou", raw_data(xdg_shell_types)[16:]},
+	{"resize", "ouu", raw_data(xdg_shell_types)[18:]},
+	{"set_max_size", "ii", raw_data(xdg_shell_types)[0:]},
+	{"set_min_size", "ii", raw_data(xdg_shell_types)[0:]},
+	{"set_maximized", "", raw_data(xdg_shell_types)[0:]},
+	{"unset_maximized", "", raw_data(xdg_shell_types)[0:]},
+	{"set_fullscreen", "?o", raw_data(xdg_shell_types)[21:]},
+	{"unset_fullscreen", "", raw_data(xdg_shell_types)[0:]},
+	{"set_minimized", "", raw_data(xdg_shell_types)[0:]},
+}
+
+xdg_toplevel_events := []message {
+	{"configure", "iia", raw_data(xdg_shell_types)[0:]},
+	{"close", "", raw_data(xdg_shell_types)[0:]},
+	{"configure_bounds", "4ii", raw_data(xdg_shell_types)[0:]},
+	{"wm_capabilities", "5a", raw_data(xdg_shell_types)[0:]},
 }
 
 
 w: Window
 create_window :: proc (title: string, width, height: f32) -> ^Window {
+	// waylib, ok := dynlib.load_library("/home/stjo/joui/wayland/build/src/libwayland-client.so")
 	waylib, ok := dynlib.load_library("libwayland-client.so")
 	assert(ok, dynlib.last_error())
 	display_connect = auto_cast dynlib.symbol_address(waylib, "wl_display_connect")
@@ -142,21 +224,15 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 	assert(ok2, dynlib.last_error())
 	egl_window_create = auto_cast dynlib.symbol_address(wayegl, "wl_egl_window_create")
 
-	asdf := [?]^wl_interface{&xdg_toplevel_interface}
-
-	xdg_surface_requests := []message {
-		{"destroy", "", raw_data(xdg_shell_types)[0:]},
-		{"get_toplevel", "n", &asdf[0]},
-		{"get_popup", "n?oo", raw_data(xdg_shell_types)[8:]}, // broken
-		{"set_window_geometry", "iiii", raw_data(xdg_shell_types)[0:]},
-		{"ack_configure", "u", raw_data(xdg_shell_types)[0:]},
+	xdg_positioner_interface = wl_interface{
+		name = "xdg_positioner",
+		version = 7,
+		method_count = 10,
+		event_count = 0,
+		methods = nil//raw_data(positioner_requests),
 	}
 
-	xdg_surface_events := []message {
-		{"configure", "u", raw_data(xdg_shell_types)[0:]},
-	}
-
-    xdg_surface_interface := wl_interface{
+    xdg_surface_interface = wl_interface{
         name = "xdg_surface",
         version = 7,
 		method_count = 5,
@@ -164,19 +240,6 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 		methods = raw_data(xdg_surface_requests),
 		events = raw_data(xdg_surface_events),
     }
-
-	xdg_wm_base_types := [?]^wl_interface{&xdg_surface_interface, wl_surface_interface}
-
-	xdg_wm_base_requests := []message {
-		{"destroy", "", raw_data(xdg_shell_types)[0:]},
-		{"create_positioner", "n", raw_data(xdg_shell_types)[4:]}, // broken
-		{"get_xdg_surface", "no", &xdg_wm_base_types[0]},
-		{"pong", "u", raw_data(xdg_shell_types)[0:]},
-	}
-
-	xdg_wm_base_events := []message {
-		{"ping", "u", raw_data(xdg_shell_types)[0:]},
-	}
 
 	xdg_wm_base_interface = wl_interface{
 		name = "xdg_wm_base",
@@ -192,29 +255,28 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 		version = 7,
 		method_count = 14,
 		event_count = 4,
-		methods = raw_data(xdg_wm_base_requests), // TODO broken
-		events = raw_data(xdg_wm_base_events), // TODO broken
+		methods = raw_data(xdg_toplevel_requests),
+		events = raw_data(xdg_toplevel_events),
 	}
 
 	display = display_connect(nil)
 	assert(display != nil, "wl_display_connect failed")
 
-	registry = display_get_registry(display)
+	registry := proxy_marshal_constructor(display, 1/*WL_DISPLAY_GET_REGISTRY*/, wl_registry_interface, nil)
 	assert(registry != nil, "wl_display_get_registry failed")
 
-    registry_listener := Registry_Listener{
-        global = handle_global,
-        global_remove = handle_global_remove,
-    }
+    registry_listener := Registry_Listener{ cb_registry_global_add, cb_registry_global_remove }
     proxy_add_listener(registry, &registry_listener, nil)
 	display_roundtrip(display)
 	assert(compositor != nil && xdg_wm_base != nil)
 
-	wm_base_listener := wm_base_listener{wm_base_ping}
+	wm_base_listener := wm_base_listener{cb_wm_base_ping}
 	proxy_add_listener(xdg_wm_base, &wm_base_listener, nil)
 
     surface := proxy_marshal_constructor(compositor, 0/*WL_COMPOSITOR_CREATE_SURFACE*/, wl_surface_interface, nil)
     assert(surface != nil, "Failed to create surface")
+	surface_listener := Surface_listener{cb_surface_configure}
+	proxy_add_listener(surface, &surface_listener, nil)
 
 	// xdg_surface := proxy_marshal_constructor(xdg_wm_base, 2, &xdg_surface_interface, nil, surface)
 	xdg_surface := proxy_marshal_flags(xdg_wm_base, 2, &xdg_surface_interface, proxy_get_version(xdg_wm_base), 0, nil, surface)
@@ -222,13 +284,19 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 
 	xdg_toplevel := proxy_marshal_flags(xdg_surface, 1/*SURFACE_GET_TOP_LEVEL*/, &xdg_toplevel_interface, proxy_get_version(xdg_surface), 0, nil)
     assert(xdg_toplevel != nil, "Failed to create xdg_toplevel")
+	toplevel_listener := Toplevel_listener{
+		cb_toplevel_configure,
+		cb_toplevel_close,
+		cb_toplevel_configure_bounds,
+		nil
+	}
+	proxy_add_listener(xdg_toplevel, &toplevel_listener, nil)
 
 	proxy_marshal_flags(surface, 6/*SURFACE_COMMIT*/, nil, proxy_get_version(surface), 0)
 
-	// TODO add surface listener
-	// TODO add toplevel listener
-
 	egl_window := egl_window_create(surface, 100, 100)
+
+	fmt.println("A")
 
 	egl_display := egl.GetDisplay(cast(egl.NativeDisplayType)display)
 	assert(egl.Initialize(egl_display, nil, nil) == true, "EGL Initialize failed")
