@@ -52,6 +52,7 @@ proxy_get_version:         #type proc "c" (proxy: rawptr) -> u32
 proxy_add_listener:        #type proc "c" (proxy: rawptr, implementation: rawptr, data: rawptr) -> i32
 display_roundtrip:         #type proc "c" (display: rawptr) -> i32
 egl_window_create:         #type proc "c" (surface: rawptr, width, height: i32) -> rawptr
+egl_window_resize:         #type proc "c" (surface: rawptr, width, height, dx, dy: i32) -> rawptr
 
 Registry_Listener :: struct {
     global: proc "c" (data: rawptr, registry: rawptr, name: u32, interface: cstring, version: u32),
@@ -105,9 +106,10 @@ cb_surface_configure :: proc "c" (data: rawptr, surface: rawptr, serial: uint) {
 cb_toplevel_configure :: proc "c" (data: rawptr, toplevel: rawptr, width, height: int, states: array) {
 	context = runtime.default_context()
 	w := cast(^Window)data
-	w.size = [2]f32{f32(width), f32(height)}
 	fmt.println("toplevel_configure:", width, height, states)
 	proxy_marshal_flags(w.surface, 6/*SURFACE_COMMIT*/, nil, proxy_get_version(w.surface), 0)
+	egl_window_resize(w.egl_window, i32(width), i32(height), 0, 0)
+	w.size = [2]f32{f32(width), f32(height)}
 }
 
 cb_toplevel_close :: proc "c" (data: rawptr, toplevel: rawptr) {
@@ -231,6 +233,7 @@ init_wayland_bullshit :: proc() {
 	wayegl, ok2 := dynlib.load_library("libwayland-egl.so")
 	assert(ok2, dynlib.last_error())
 	egl_window_create = auto_cast dynlib.symbol_address(wayegl, "wl_egl_window_create")
+	egl_window_resize = auto_cast dynlib.symbol_address(wayegl, "wl_egl_window_resize")
 
 	xdg_positioner_interface = wl_interface{
 		name = "xdg_positioner",
@@ -312,8 +315,11 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 
 	proxy_marshal_flags(w.surface, 6/*COMMIT*/, nil, proxy_get_version(w.surface), 0)
 
-	w.egl_window = auto_cast egl_window_create(w.surface, 100, 100)
+	w.egl_window = auto_cast egl_window_create(w.surface, i32(width), i32(height))
+	w.size = [2]f32{width, height}
 	assert(egl.Initialize(egl_display, nil, nil) == true, "EGL Initialize failed")
+
+	egl.BindAPI(egl.OPENGL_API)
 
 	attribs := [?]i32{ 0x3040 /*RENDERABLE_TYPE*/, 0x0008 /*OPENGL_BIT*/, 0x3038 /*NONE*/ };
 	egl_config: egl.Config
@@ -331,11 +337,19 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 	return w
 }
 
+configured := false
+cnt := 0
 run :: proc() {
 	fmt.println("looping")
+	// assert(egl.MakeCurrent(egl_display, w.egl_surface, w.egl_surface, w.egl_context) == true)
+	for w in windows {
+		w.setup()
+	}
+
 	for display_dispatch(display) != -1 {
 		for w in windows {
 			if w.on_render == nil { continue }
+			gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
 			w.on_render()
 			egl.SwapBuffers(egl_display, w.egl_surface)
 		}

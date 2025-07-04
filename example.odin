@@ -34,7 +34,7 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 }
 
 render :: proc() {
-	gl.ClearColor(0.2, 0.8, 0.3, 1.0)
+	gl.ClearColor(0.8, 0.2, 0.2, 1.0)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 
@@ -52,7 +52,7 @@ render :: proc() {
 	// fmt.println("Renders last second", len(times))
 }
 
-prep_box_drawing :: proc() {
+setup :: proc() {
 	vao, vbo: u32
 	gl.GenVertexArrays(1, &vao)
 	gl.BindVertexArray(vao)
@@ -101,11 +101,14 @@ main :: proc() {
 	window = glass.create_window("Glass", 1200, 800)
 
 	/* This will be called with at the display's refresh rate. It might
-	 * change if the user moves the window to a different display */
+	 * change if the user moves the window to a different display. Window's
+	 * size, keyboard and mouse state will be updated before calling your
+	 * render.
+	*/
 	window.on_render = render
 
 	/* Called once when the opengl context is aquired. Compile your shaders */
-	window.setup = prep_box_drawing
+	window.setup = setup
 
 	for &p in box_positions {
 		p.x = rand.float32_range(0, window.size.x)
@@ -115,7 +118,6 @@ main :: proc() {
 		_ = rand.read(c[:])
 	}
 
-	/* OS-specific event loop. Window's size, keyboard and mouse state will be
-	 * updated before calling your render. */
+	/* OS-specific event loop.  */
 	glass.run()
 }
