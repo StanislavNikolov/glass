@@ -1,4 +1,4 @@
-package joui
+package glass
 
 import "core:fmt"
 import "core:dynlib"
@@ -7,16 +7,16 @@ import "vendor:egl"
 import gl "vendor:OpenGL"
 
 _Window :: struct {
+	surface: rawptr,
+	xdg_surface: rawptr,
+	xdg_toplevel: rawptr,
+
+	// I know, I know. joui.Window has w of type _Window that has egl_window....
+	// This is the whole goddamn reason this library is needed
+	egl_window: egl.NativeWindowType,
+	egl_surface: egl.Surface,
+	egl_context: egl.Context,
 }
-
-/* Wayland
-We are dynamically loading libwayland-client when we detect wayland running.
-It should come preinstalled by the OS, besides reimplementing the wire protocol
-would be thousands of lines of code.
-
-Short term todo - remove dependecies to wl_registry_interface, wl_compositor_interface, wl_surface_interface
-Long term todo - implement the wayland protocol
-*/
 
 message :: struct {
    name: cstring,
@@ -42,8 +42,6 @@ array :: struct {
    data: rawptr
 }
 
-display, registry, compositor, xdg_wm_base: rawptr
-
 xdg_wm_base_interface, xdg_surface_interface, xdg_toplevel_interface, xdg_positioner_interface: wl_interface
 
 display_connect:           #type proc "c" (name: cstring) -> rawptr
@@ -60,7 +58,7 @@ Registry_Listener :: struct {
     global_remove: proc "c" (data: rawptr, registry: rawptr, name: u32),
 }
 
-wm_base_listener :: struct {
+WM_base_listener :: struct {
 	ping : proc "c" (data: rawptr, wm_base: rawptr, serial_: uint),
 }
 
@@ -101,12 +99,15 @@ cb_wm_base_ping :: proc "c" (data: rawptr, wm_base: rawptr, serial: uint) {
 cb_surface_configure :: proc "c" (data: rawptr, surface: rawptr, serial: uint) {
 	context = runtime.default_context()
 	fmt.println("surface_configure:", serial)
+	proxy_marshal_flags(surface, 4/*SURFACE_ACK_CONFIGURE*/, nil, proxy_get_version(surface), 0, serial)
 }
 
 cb_toplevel_configure :: proc "c" (data: rawptr, toplevel: rawptr, width, height: int, states: array) {
 	context = runtime.default_context()
-	// TODO send ack_configure 
+	w := cast(^Window)data
+	w.size = [2]f32{f32(width), f32(height)}
 	fmt.println("toplevel_configure:", width, height, states)
+	proxy_marshal_flags(w.surface, 6/*SURFACE_COMMIT*/, nil, proxy_get_version(w.surface), 0)
 }
 
 cb_toplevel_close :: proc "c" (data: rawptr, toplevel: rawptr) {
@@ -202,9 +203,16 @@ xdg_toplevel_events := []message {
 	{"wm_capabilities", "5a", raw_data(xdg_shell_types)[0:]},
 }
 
+wm_base_listener := WM_base_listener{cb_wm_base_ping}
+surface_listener := Surface_listener{cb_surface_configure}
+toplevel_listener := Toplevel_listener{
+	cb_toplevel_configure,
+	cb_toplevel_close,
+	cb_toplevel_configure_bounds,
+	nil
+}
 
-w: Window
-create_window :: proc (title: string, width, height: f32) -> ^Window {
+init_wayland_bullshit :: proc() {
 	// waylib, ok := dynlib.load_library("/home/stjo/joui/wayland/build/src/libwayland-client.so")
 	waylib, ok := dynlib.load_library("libwayland-client.so")
 	assert(ok, dynlib.last_error())
@@ -258,76 +266,78 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 		methods = raw_data(xdg_toplevel_requests),
 		events = raw_data(xdg_toplevel_events),
 	}
+}
 
-	display = display_connect(nil)
-	assert(display != nil, "wl_display_connect failed")
+display, registry, compositor, xdg_wm_base: rawptr
+egl_display: egl.Display
+windows: [dynamic]^Window
 
-	registry := proxy_marshal_constructor(display, 1/*WL_DISPLAY_GET_REGISTRY*/, wl_registry_interface, nil)
-	assert(registry != nil, "wl_display_get_registry failed")
 
-    registry_listener := Registry_Listener{ cb_registry_global_add, cb_registry_global_remove }
-    proxy_add_listener(registry, &registry_listener, nil)
-	display_roundtrip(display)
-	assert(compositor != nil && xdg_wm_base != nil)
+create_window :: proc (title: string, width, height: f32) -> ^Window {
+	if display_connect == nil {
+		init_wayland_bullshit()
+	}
 
-	wm_base_listener := wm_base_listener{cb_wm_base_ping}
-	proxy_add_listener(xdg_wm_base, &wm_base_listener, nil)
+	if display == nil {
+		display = display_connect(nil)
+		assert(display != nil, "wl_display_connect failed")
 
-    surface := proxy_marshal_constructor(compositor, 0/*WL_COMPOSITOR_CREATE_SURFACE*/, wl_surface_interface, nil)
-    assert(surface != nil, "Failed to create surface")
-	surface_listener := Surface_listener{cb_surface_configure}
-	proxy_add_listener(surface, &surface_listener, nil)
+		registry = proxy_marshal_constructor(display, 1/*GET_REGISTRY*/, wl_registry_interface, nil)
+		assert(registry != nil, "wl_display_get_registry failed")
+
+		registry_listener := Registry_Listener{ cb_registry_global_add, cb_registry_global_remove }
+		proxy_add_listener(registry, &registry_listener, nil)
+		display_roundtrip(display)
+		assert(compositor != nil && xdg_wm_base != nil)
+
+		proxy_add_listener(xdg_wm_base, &wm_base_listener, nil)
+
+		egl_display = egl.GetDisplay(cast(egl.NativeDisplayType)display)
+	}
+
+	w := new(Window)
+	append(&windows, w)
+
+    w.surface = proxy_marshal_constructor(compositor, 0/*CREATE_SURFACE*/, wl_surface_interface, nil)
+    assert(w.surface != nil, "Failed to create surface")
 
 	// xdg_surface := proxy_marshal_constructor(xdg_wm_base, 2, &xdg_surface_interface, nil, surface)
-	xdg_surface := proxy_marshal_flags(xdg_wm_base, 2, &xdg_surface_interface, proxy_get_version(xdg_wm_base), 0, nil, surface)
-    assert(xdg_surface != nil, "Failed to create xdg_surface")
+	w.xdg_surface = proxy_marshal_flags(xdg_wm_base, 2, &xdg_surface_interface, proxy_get_version(xdg_wm_base), 0, nil, w.surface)
+    assert(w.xdg_surface != nil, "Failed to create xdg_surface")
+	proxy_add_listener(w.xdg_surface, &surface_listener, w)
 
-	xdg_toplevel := proxy_marshal_flags(xdg_surface, 1/*SURFACE_GET_TOP_LEVEL*/, &xdg_toplevel_interface, proxy_get_version(xdg_surface), 0, nil)
-    assert(xdg_toplevel != nil, "Failed to create xdg_toplevel")
-	toplevel_listener := Toplevel_listener{
-		cb_toplevel_configure,
-		cb_toplevel_close,
-		cb_toplevel_configure_bounds,
-		nil
-	}
-	proxy_add_listener(xdg_toplevel, &toplevel_listener, nil)
+	w.xdg_toplevel = proxy_marshal_flags(w.xdg_surface, 1/*GET_TOP_LEVEL*/, &xdg_toplevel_interface, proxy_get_version(w.xdg_surface), 0, nil)
+    assert(w.xdg_toplevel != nil, "Failed to create xdg_toplevel")
+	proxy_add_listener(w.xdg_toplevel, &toplevel_listener, w)
 
-	proxy_marshal_flags(surface, 6/*SURFACE_COMMIT*/, nil, proxy_get_version(surface), 0)
+	proxy_marshal_flags(w.surface, 6/*COMMIT*/, nil, proxy_get_version(w.surface), 0)
 
-	egl_window := egl_window_create(surface, 100, 100)
-
-	fmt.println("A")
-
-	egl_display := egl.GetDisplay(cast(egl.NativeDisplayType)display)
+	w.egl_window = auto_cast egl_window_create(w.surface, 100, 100)
 	assert(egl.Initialize(egl_display, nil, nil) == true, "EGL Initialize failed")
 
-	attribs := [?]i32{
-		0x3040 /*EGL_RENDERABLE_TYPE*/, 0x0008 /*EGL_OPENGL_BIT*/,
-		0x3038 /*EGL_NONE*/
-	};
-
+	attribs := [?]i32{ 0x3040 /*RENDERABLE_TYPE*/, 0x0008 /*OPENGL_BIT*/, 0x3038 /*NONE*/ };
 	egl_config: egl.Config
 	returned: i32
 	assert(egl.ChooseConfig(egl_display, &attribs[0], &egl_config, 1, &returned) == true, "EGL ChooseConfig failed")
 
-	egl_surface := egl.CreateWindowSurface(egl_display, egl_config, cast(egl.NativeWindowType)egl_window, nil)
+	w.egl_surface = egl.CreateWindowSurface(egl_display, egl_config, w.egl_window, nil)
 
-	egl_context := egl.CreateContext(egl_display, egl_config, egl.NO_CONTEXT, nil)
+	w.egl_context = egl.CreateContext(egl_display, egl_config, egl.NO_CONTEXT, nil)
 
-	assert(egl.MakeCurrent(egl_display, egl_surface, egl_surface, egl_context) == true, "EGL MakeCurrent failed")
+	assert(egl.MakeCurrent(egl_display, w.egl_surface, w.egl_surface, w.egl_context) == true, "EGL MakeCurrent failed")
 
 	gl.load_up_to(4, 1, auto_cast egl_set_proc_address)
 
-	gl.ClearColor(0.2, 0.5, 0.3, 1.0)
-	gl.Clear(gl.COLOR_BUFFER_BIT)
-	egl.SwapBuffers(egl_display, egl_surface)
-
-	fmt.println("looping")
-	for display_dispatch(display) != -1 {}
-
-	return &w
+	return w
 }
 
 run :: proc() {
-	fmt.println("Event loop TODO")
+	fmt.println("looping")
+	for display_dispatch(display) != -1 {
+		for w in windows {
+			if w.on_render == nil { continue }
+			w.on_render()
+			egl.SwapBuffers(egl_display, w.egl_surface)
+		}
+	}
 }

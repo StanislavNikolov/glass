@@ -1,4 +1,4 @@
-package joui
+package glass
 
 import "core:os"
 

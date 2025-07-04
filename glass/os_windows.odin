@@ -1,4 +1,4 @@
-package joui
+package glass
 
 import win "core:sys/windows"
 import "core:fmt"
