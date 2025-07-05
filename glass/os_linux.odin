@@ -321,7 +321,17 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 
 	egl.BindAPI(egl.OPENGL_API)
 
-	attribs := [?]i32{ 0x3040 /*RENDERABLE_TYPE*/, 0x0008 /*OPENGL_BIT*/, 0x3038 /*NONE*/ };
+	attribs := [?]i32{
+		egl.RENDERABLE_TYPE, egl.OPENGL_BIT,
+		egl.RED_SIZE, 8,
+		egl.GREEN_SIZE, 8,
+		egl.BLUE_SIZE, 8,
+		egl.ALPHA_SIZE, 8,
+		egl.STENCIL_SIZE, 8,
+		egl.DEPTH_SIZE, 24,
+		egl.COLOR_BUFFER_TYPE, egl.RGB_BUFFER,
+		egl.NONE
+	};
 	egl_config: egl.Config
 	returned: i32
 	assert(egl.ChooseConfig(egl_display, &attribs[0], &egl_config, 1, &returned) == true, "EGL ChooseConfig failed")

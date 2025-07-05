@@ -34,19 +34,23 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 }
 
 render :: proc() {
-	gl.ClearColor(0.2, 0.5, 0.8, 1.0)
+	gl.ClearColor(0.2, 0.5, 0.8, 0.5)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 
 	//for i in 0..<len(box_positions) {
-	for i in 0..<1 {
-		fmt.println(box_colors[i])
 		//draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
-	}
+	//}
 	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
 	//color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
 	for i in 0..<64 {
-		draw_rect(10, f32(i)*12, 20, 10, [4]u8{0,u8(i*4),0,255})
+		draw_rect(10, f32(i)*12, 20, 10, [4]u8{u8(i*4),0,0,255})
+	}
+	for i in 0..<64 {
+		draw_rect(40, f32(i)*12, 20, 10, [4]u8{0,u8(i*4),0,255})
+	}
+	for i in 0..<64 {
+		draw_rect(70, f32(i)*12, 20, 10, [4]u8{0,0,u8(i*4),255})
 	}
 
 	now := time.now()
@@ -62,7 +66,7 @@ setup :: proc() {
 	#version 410 core
 	uniform vec2 window_size;
 	layout (location = 0) in vec2 position; // in window pixel space
-	layout (location = 1) in uvec4 color;
+	layout (location = 1) in vec4 color;
 
 	out vec4 fcolor;
 
@@ -70,7 +74,7 @@ setup :: proc() {
 		float x = mix(-1.0, 1.0, position.x/window_size.x);
 		float y = mix(1.0, -1.0, position.y/window_size.y);
 		gl_Position = vec4(x, y, 0, 1.0);
-		fcolor = vec4(color) / 255.0;
+		fcolor = color;
 	}
 	`
 
@@ -93,9 +97,11 @@ setup :: proc() {
 	gl.GenBuffers(1, &vbo)
 	gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
 	gl.VertexAttribPointer(0, 2, gl.FLOAT, false, size_of(ShapePoint), 0)
-	gl.VertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, false, size_of(ShapePoint), 2*size_of(f32))
+	gl.VertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, size_of(ShapePoint), 2*size_of(f32))
 	gl.EnableVertexAttribArray(0)
 	gl.EnableVertexAttribArray(1)
+
+	fmt.println(gl.GetString(gl.VENDOR), gl.GetString(gl.VERSION), gl.GetString(gl.RENDERER))
 }
 
 main :: proc() {
