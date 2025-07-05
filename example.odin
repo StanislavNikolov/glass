@@ -46,7 +46,7 @@ render :: proc() {
 	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
 	//color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
 	for i in 0..<64 {
-		draw_rect(10, f32(i)*12, 20, 10, [4]u8{0,u8(i),0,255})
+		draw_rect(10, f32(i)*12, 20, 10, [4]u8{0,u8(i*4),0,255})
 	}
 
 	now := time.now()
@@ -80,8 +80,7 @@ setup :: proc() {
 	out vec4 FragColor;
 
 	void main() {
-		//FragColor = fcolor;
-		FragColor = vec4(0.2, 0.8, 0.3, 1.0);
+		FragColor = fcolor;
 	}
 	`
 
