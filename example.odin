@@ -29,20 +29,25 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 	buffer[3] = {x, y, c.r, c.g, c.b, c.a}
 	buffer[4] = {x+w, y+h, c.r, c.g, c.b, c.a}
 	buffer[5] = {x+w, y, c.r, c.g, c.b, c.a}
-	gl.BufferData(gl.ARRAY_BUFFER, 6 * size_of(ShapePoint), &buffer, gl.DYNAMIC_DRAW);
+	gl.BufferData(gl.ARRAY_BUFFER, 6 * size_of(ShapePoint), &buffer, gl.DYNAMIC_DRAW)
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
 
 render :: proc() {
-	gl.ClearColor(0.8, 0.2, 0.2, 1.0)
+	gl.ClearColor(0.2, 0.5, 0.8, 1.0)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 
-	for i in 0..<len(box_positions) {
-		draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
+	//for i in 0..<len(box_positions) {
+	for i in 0..<1 {
+		fmt.println(box_colors[i])
+		//draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
 	}
-	color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
-	draw_rect(window.mouse.x-10, window.mouse.y-10, 20, 20, color)
+	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
+	//color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
+	for i in 0..<64 {
+		draw_rect(10, f32(i)*12, 20, 10, [4]u8{0,u8(i),0,255})
+	}
 
 	now := time.now()
 	append(&times, now)
@@ -53,16 +58,6 @@ render :: proc() {
 }
 
 setup :: proc() {
-	vao, vbo: u32
-	gl.GenVertexArrays(1, &vao)
-	gl.BindVertexArray(vao)
-	gl.GenBuffers(1, &vbo)
-	gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
-	gl.VertexAttribPointer(0, 2, gl.FLOAT, false, size_of(ShapePoint), 0)
-	gl.VertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, false, size_of(ShapePoint), 2*size_of(f32))
-	gl.EnableVertexAttribArray(0)
-	gl.EnableVertexAttribArray(1)
-
 	vertex_shader_code :: `
 	#version 410 core
 	uniform vec2 window_size;
@@ -85,13 +80,23 @@ setup :: proc() {
 	out vec4 FragColor;
 
 	void main() {
-		FragColor = fcolor;
+		//FragColor = fcolor;
+		FragColor = vec4(0.2, 0.8, 0.3, 1.0);
 	}
 	`
 
 	program, ok := gl.load_shaders_source(vertex_shader_code, fragment_shader_code)
 	gl.UseProgram(program)
 	loc_window_size = gl.GetUniformLocation(program, "window_size")
+	vao, vbo: u32
+	gl.GenVertexArrays(1, &vao)
+	gl.BindVertexArray(vao)
+	gl.GenBuffers(1, &vbo)
+	gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
+	gl.VertexAttribPointer(0, 2, gl.FLOAT, false, size_of(ShapePoint), 0)
+	gl.VertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, false, size_of(ShapePoint), 2*size_of(f32))
+	gl.EnableVertexAttribArray(0)
+	gl.EnableVertexAttribArray(1)
 }
 
 main :: proc() {
@@ -116,6 +121,7 @@ main :: proc() {
 	}
 	for &c in box_colors {
 		_ = rand.read(c[:])
+		c[3] = 255
 	}
 
 	/* OS-specific event loop.  */
