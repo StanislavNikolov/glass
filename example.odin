@@ -33,7 +33,13 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
 
+/* This will be called with at the display's refresh rate. It might
+ * change if the user moves the window to a different display. Window's
+ * size, keyboard and mouse state will be updated before calling your
+ * render.
+*/
 render :: proc() {
+	// fmt.println(window.mouse)
 	gl.ClearColor(0.2, 0.5, 0.8, 0.5)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
@@ -42,7 +48,9 @@ render :: proc() {
 		//draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
 	//}
 	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
-	//color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
+	color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
+	draw_rect(window.mouse.x, window.mouse.y, 20, 20, color)
+
 	for i in 0..<64 {
 		draw_rect(10, f32(i)*12, 20, 10, [4]u8{u8(i*4),0,0,255})
 	}
@@ -61,7 +69,9 @@ render :: proc() {
 	// fmt.println("Renders last second", len(times))
 }
 
+/* Called once when the opengl context is aquired. Compile your shaders */
 setup :: proc() {
+	fmt.println("setup called")
 	vertex_shader_code :: `
 	#version 410 core
 	uniform vec2 window_size;
@@ -88,6 +98,8 @@ setup :: proc() {
 	}
 	`
 
+	fmt.println(gl.GetString(gl.VENDOR), gl.GetString(gl.VERSION), gl.GetString(gl.RENDERER))
+
 	program, ok := gl.load_shaders_source(vertex_shader_code, fragment_shader_code)
 	gl.UseProgram(program)
 	loc_window_size = gl.GetUniformLocation(program, "window_size")
@@ -100,25 +112,11 @@ setup :: proc() {
 	gl.VertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, size_of(ShapePoint), 2*size_of(f32))
 	gl.EnableVertexAttribArray(0)
 	gl.EnableVertexAttribArray(1)
-
-	fmt.println(gl.GetString(gl.VENDOR), gl.GetString(gl.VERSION), gl.GetString(gl.RENDERER))
 }
 
 main :: proc() {
-	context.logger = log.create_console_logger()
-
 	/* Glass will do all the OS-specific stuff needed to create a window */
-	window = glass.create_window("Glass", 1200, 800)
-
-	/* This will be called with at the display's refresh rate. It might
-	 * change if the user moves the window to a different display. Window's
-	 * size, keyboard and mouse state will be updated before calling your
-	 * render.
-	*/
-	window.on_render = render
-
-	/* Called once when the opengl context is aquired. Compile your shaders */
-	window.setup = setup
+	window = glass.create_window("Glass", 1200, 800, setup, render)
 
 	for &p in box_positions {
 		p.x = rand.float32_range(0, window.size.x)
