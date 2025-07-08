@@ -107,7 +107,6 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	case win.WM_ERASEBKGND:
 		return 0
 	case win.WM_SIZE:
-		// TODO set size
 		w := handle2win[hwnd]
 		if w == nil {
 			// HACK: WM_SIZE is sent before window creation is finished
@@ -121,10 +120,12 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		if w == nil { return 0 }
 		w.position = [2]f32{f32(win.LOWORD(lparam)), f32(win.HIWORD(lparam))}
 		return 0
-	case win.WM_MOUSEMOVE:
+	case win.WM_MOUSEMOVE, win.WM_LBUTTONDOWN, win.WM_LBUTTONUP, win.WM_RBUTTONDOWN, win.WM_RBUTTONUP, win.WM_MBUTTONDOWN, win.WM_MBUTTONUP:
 		w := handle2win[hwnd]
 		if w == nil { return 0 }
-		// w.mouse = [2]f32{f32(lparam & 0xffff), f32(lparam>>16)}
+		w.buttons[0] = (wparam & win.MK_LBUTTON) != 0
+		w.buttons[1] = (wparam & win.MK_RBUTTON) != 0
+		w.buttons[2] = (wparam & win.MK_MBUTTON) != 0
 		w.mouse = [2]f32{f32(win.GET_X_LPARAM(lparam)), f32(win.GET_Y_LPARAM(lparam))}
 		return 0
 	case win.WM_DPICHANGED:
@@ -132,11 +133,33 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		if w == nil { return 0 }
 		w.scale = f32(win.LOWORD(wparam))/96
 		return 0
-	case win.WM_KEYUP:
-		fmt.println("key up")
+	case win.WM_KEYDOWN, win.WM_KEYUP, win.WM_SYSKEYDOWN, win.WM_SYSKEYUP:
+		// Although we receive a DOWN event when the windows key is pressed, we
+		// don't get the matching UP event. To fix that we have to register
+		// hooks, hotkeys or other shenanigans. 
+		// if wparam == win.VK_LWIN { return 0 }
+
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+
+		down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
+		w.keys[Key(wparam)] = down
+		if wparam == win.VK_SHIFT {
+			// Use MapVirutalKey to detect if left or right shift
+			mapped := win.MapVirtualKeyW(u32((lparam & 0x00ff0000) >> 16), win.MAPVK_VSC_TO_VK_EX)
+			w.keys[Key(auto_cast mapped)] = down
+		}
+
 		return 0
-	case win.WM_KEYDOWN:
-		fmt.println("key down")
+	case win.WM_SETFOCUS:
+		w := handle2win[hwnd]
+		if w != nil { w.focused = true }
+		return 0
+	case win.WM_KILLFOCUS:
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+		w.focused = false
+		for &k in w.keys { k = false }
 		return 0
 	case win.WM_SETTINGCHANGE:
 		w := handle2win[hwnd]

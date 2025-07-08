@@ -9,8 +9,8 @@ scale (DPI)        | ☑️       | ❌    | ❌              | ❌
 theme              | ☑️       | ❌    | ❌              | ❌
 transparent windows| ❌      | ❌    | ☑️               | ❌
 mouse buttons      | ☑️       | ☑️     | ❌              | ❌
-keyboard buttons   | ❌      | ❌    | ❌              | ❌
-keyboard layouts   | ❌      | ❌    | ❌              | ❌
+keyboard buttons   | ☑️       | ❌    | ❌              | ❌
+keyboard languages | ❌      | ❌    | ❌              | ❌
 touch state        | ❌      | ❌    | ❌              | ❌
 pen state          | ❌      | ❌    | ❌              | ❌
 window position    | ☑️       | ☑️     | 💀              | ❌

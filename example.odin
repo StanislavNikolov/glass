@@ -74,6 +74,12 @@ render :: proc() {
 		pop_front(&times)
 	}
 	// fmt.println("Renders last second", len(times))
+
+	for i in 0..=255 {
+		if window.keys[i] {
+			fmt.println(glass.Key(i))
+		}
+	}
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
