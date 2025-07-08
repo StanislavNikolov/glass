@@ -71,6 +71,17 @@ _create_window :: proc ($title: string, w: ^Window) {
 }
 
 @private
+render :: proc(w: ^Window) {
+	curr_window = w
+	win.wglMakeCurrent(w.device_context, w.gl_context)
+	gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
+	if w.on_render != nil {
+		w.on_render()
+	}
+	win.SwapBuffers(w.device_context)
+}
+
+@private
 win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
 	context = runtime.default_context()
 	switch(msg) {
@@ -88,10 +99,12 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	case win.WM_PAINT:
 		w := handle2win[hwnd]
 		if w == nil { return 0 }
-		curr_window = w
-		gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
-		w.on_render()
-		win.SwapBuffers(w.device_context)
+		ps: win.PAINTSTRUCT
+		hdc := win.BeginPaint(w.os_handle, &ps)
+		render(w)
+		win.EndPaint(w.os_handle, &ps)
+		return 0
+	case win.WM_ERASEBKGND:
 		return 0
 	case win.WM_SIZE:
 		// TODO set size
@@ -183,8 +196,18 @@ get_current_theme :: proc() -> Theme {
 run :: proc() {
 	for {
 		msg: win.MSG
-		ret := win.GetMessageW(&msg, nil, 0, 0)
-		win.DispatchMessageW(&msg)
+		// ret := win.GetMessageW(&msg, nil, 0, 0)
+		// win.DispatchMessageW(&msg)
+		for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
+            if msg.message == win.WM_QUIT { return }
+            win.DispatchMessageW(&msg)
+        }
+
+		for _, w in handle2win {
+			render(w)
+		}
+		win.DwmFlush()
+
 	}
 }
 

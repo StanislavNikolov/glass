@@ -70,7 +70,7 @@ render :: proc() {
 	for time.diff(times[0], now)  > time.Second {
 		pop_front(&times)
 	}
-	// fmt.println("Renders last second", len(times))
+	fmt.println("Renders last second", len(times))
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
