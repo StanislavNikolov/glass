@@ -4,7 +4,7 @@ create_window()    | ☑️       | ☑️     | ☑️               | ❌
 opengl context     | ☑️       | ☑️     | ☑️               | ❌
 mouse position     | ☑️       | ☑️     | ❌              | ❌
 scale (DPI)        | ☑️       | ❌    | ❌              | ❌
-theme              | ❌      | ❌    | ❌              | ❌
+theme              | ☑️       | ❌    | ❌              | ❌
 transparent windows| ❌      | ❌    | ☑️               | ❌
 mouse buttons      | ❌      | ☑️     | ❌              | ❌
 keyboard buttons   | ❌      | ❌    | ❌              | ❌
@@ -16,9 +16,9 @@ set_title()        | ❌      | ☑️     | ❌              | ❌
 set_icon()         | ❌      | ❌    | ❌              | ❌
 hide_cursor()      | ❌      | ❌    | ❌              | ❌
 set_min_size()     | ❌      | ❌    | ❌              | ❌
-set_win_size()     | ❌      | ❌    | ❌              | ❌
-set_win_pos()      | ❌      | ❌    | 💀              | ❌
+set_size()         | ❌      | ❌    | ❌              | ❌
+set_posisition()   | ❌      | ❌    | 💀              | ❌
 
-☑️  - works!
-❌ - not yet implemented
-💀 - cannot be implemented (not allowed)
+☑️  - works!  
+❌ - not yet implemented  
+💀 - cannot be implemented (not allowed)  

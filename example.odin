@@ -40,7 +40,11 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 */
 render :: proc() {
 	// fmt.println(window.mouse)
-	gl.ClearColor(0.2, 0.5, 0.8, 0.5)
+	if window.theme == .Light {
+		gl.ClearColor(0.95, 0.95, 0.95, 1.0)
+	} else {
+		gl.ClearColor(0.05, 0.05, 0.05, 1.0)
+	}
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 

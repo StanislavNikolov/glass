@@ -1,5 +1,7 @@
 package glass
 
+Theme :: enum { Light, Dark }
+
 Window :: struct {
 	using w: _Window, // OS-specific window stuff
 
@@ -11,6 +13,7 @@ Window :: struct {
 	size: [2]f32, // window size in pixels
 	mouse: [2]f32, // position of the mouse relative to the window
 	buttons: [3]bool, // 0=left, 1=right, 2=middle
+	theme: Theme,
 }
 
 import "core:fmt"

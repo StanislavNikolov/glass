@@ -64,6 +64,9 @@ _create_window :: proc ($title: string, w: ^Window) {
 	w.gl_context = win.wglCreateContext(w.device_context)
 	win.wglMakeCurrent(w.device_context, w.gl_context)
 	gl.load_up_to(4, 1, win.gl_set_proc_address)
+
+	w.theme = get_current_theme()
+	set_titlebar_theme(w, w.theme)
 	w.setup()
 }
 
@@ -116,12 +119,29 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		if w == nil { return 0 }
 		w.scale = f32(win.LOWORD(wparam))/96
 		return 0
-	// case win.WM_KEYUP:
-	// 	fmt.println("mousemove")
-	// 	return 0
-	// case win.WM_KEYDOWN:
-	// 	fmt.println("mousemove")
-	// 	return 0
+	case win.WM_KEYUP:
+		fmt.println("key up")
+		return 0
+	case win.WM_KEYDOWN:
+		fmt.println("key down")
+		return 0
+	case win.WM_SETTINGCHANGE:
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+
+		// TODO: do this without allocations or converting to utf8
+		cnt, ptr := 0, cast([^]u16)cast(uintptr)lparam
+		for ptr[cnt] != 0 { cnt += 1 }
+		s, err := win.utf16_to_utf8(ptr[:cnt], context.allocator)
+		assert(err == nil)
+		defer delete(s)
+
+		if s == "ImmersiveColorSet" {
+			w.theme = get_current_theme()
+			set_titlebar_theme(w, w.theme)
+		}
+
+		return 0
 	// case win.WM_NCHITTEST, win.WM_SETCURSOR: // useless
 	// 	return 0
 	case:
@@ -130,12 +150,37 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	}
 }
 
+get_current_theme :: proc() -> Theme {
+    value, size: u32 = 0, size_of(u32)
+    result := win.RegGetValueW(
+        win.HKEY_CURRENT_USER,
+        win.L("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        win.L("AppsUseLightTheme"),
+        win.RRF_RT_REG_DWORD,
+        nil,
+        &value,
+        &size
+    )
+    
+    if u32(result) != win.ERROR_SUCCESS {
+        return .Light
+    }
+    
+    return .Dark if value == 0 else .Light
+}
+
+@private set_titlebar_theme :: proc(w: ^Window, theme: Theme) {
+	val: win.BOOL = true if w.theme == .Dark else false
+	win.DwmSetWindowAttribute(
+		w.os_handle,
+		u32(win.DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE),
+		&val,
+		size_of(win.BOOL)
+	)
+}
+
+
 run :: proc() {
-	// asdf.on_render()
-	//win.wglSwapLayerBuffers(asdf.device_context, win.WGL_SWAP_MAIN_PLANE)
-
-	// win.GetMessage()
-
 	for {
 		msg: win.MSG
 		ret := win.GetMessageW(&msg, nil, 0, 0)
