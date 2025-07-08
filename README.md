@@ -8,7 +8,7 @@ mouse position     | ☑️       | ☑️     | ❌              | ❌
 scale (DPI)        | ☑️       | ❌    | ❌              | ❌
 theme              | ☑️       | ❌    | ❌              | ❌
 transparent windows| ❌      | ❌    | ☑️               | ❌
-mouse buttons      | ❌      | ☑️     | ❌              | ❌
+mouse buttons      | ☑️       | ☑️     | ❌              | ❌
 keyboard buttons   | ❌      | ❌    | ❌              | ❌
 keyboard layouts   | ❌      | ❌    | ❌              | ❌
 touch state        | ❌      | ❌    | ❌              | ❌

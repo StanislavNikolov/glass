@@ -52,7 +52,10 @@ render :: proc() {
 		//draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
 	//}
 	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
-	color := [4]u8{255,0,0,255} if window.buttons[0] else [4]u8{0,0,255,255}
+	color := [4]u8{0,0,0,255}
+	if window.buttons[0] { color.r = 255 }
+	if window.buttons[1] { color.g = 255 }
+	if window.buttons[2] { color.b = 255 }
 	draw_rect(window.mouse.x, window.mouse.y, 20, 20, color)
 
 	for i in 0..<64 {
@@ -70,7 +73,7 @@ render :: proc() {
 	for time.diff(times[0], now)  > time.Second {
 		pop_front(&times)
 	}
-	fmt.println("Renders last second", len(times))
+	// fmt.println("Renders last second", len(times))
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
