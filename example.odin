@@ -70,6 +70,9 @@ render :: proc() {
 	for time.diff(times[0], now)  > time.Second {
 		pop_front(&times)
 	}
+	title := fmt.aprintf("FPS: %d", len(times))
+	defer delete(title)
+	glass.set_title(window, title)
 
 	// for i in 0..=255 {
 	// 	if window.keys[i] {

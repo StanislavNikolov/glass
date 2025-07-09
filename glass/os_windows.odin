@@ -296,5 +296,7 @@ run :: proc() {
 }
 
 set_title :: proc(w: ^Window, title: string) {
-
+	utf16title := win.utf8_to_utf16(title, context.allocator)
+	defer delete(utf16title)
+	win.SetWindowTextW(w.os_handle, raw_data(utf16title))
 }

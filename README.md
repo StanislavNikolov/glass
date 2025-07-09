@@ -15,7 +15,7 @@ touch input        | ☑️       | ❌    | ❌              | ❌
 pen input          | ☑️       | ❌    | ❌              | ❌
 gamepad input      | ❌      | ❌    | ❌              | ❌
 window position    | ☑️       | ☑️     | 💀              | ❌
-set_title()        | ❌      | ☑️     | ❌              | ❌
+set_title()        | ☑️       | ☑️     | ❌              | ❌
 set_icon()         | ❌      | ❌    | ❌              | ❌
 hide_cursor()      | ❌      | ❌    | ❌              | ❌
 set_min_size()     | ❌      | ❌    | ❌              | ❌
