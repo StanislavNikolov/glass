@@ -39,7 +39,7 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
  * render.
 */
 render :: proc() {
-	// fmt.println(window.mouse)
+	// fmt.println(window.size)
 	if window.theme == .Light {
 		gl.ClearColor(0.95, 0.95, 0.95, 1.0)
 	} else {
@@ -73,6 +73,12 @@ render :: proc() {
 	title := fmt.aprintf("FPS: %d", len(times))
 	defer delete(title)
 	glass.set_title(window, title)
+	if window.keys[glass.Key.W] { glass.set_position(window, window.outer_position+[2]f32{ 0,-1}) }
+	if window.keys[glass.Key.A] { glass.set_position(window, window.outer_position+[2]f32{-1, 0}) }
+	if window.keys[glass.Key.S] { glass.set_position(window, window.outer_position+[2]f32{ 0,+1}) }
+	if window.keys[glass.Key.D] { glass.set_position(window, window.outer_position+[2]f32{+1, 0}) }
+
+	//glass.set_position(window, 10)
 
 	// for i in 0..=255 {
 	// 	if window.keys[i] {
@@ -138,6 +144,8 @@ main :: proc() {
 		_ = rand.read(c[:])
 		c[3] = 255
 	}
+
+	glass.set_position(window, 0)
 
 	/* OS-specific event loop.  */
 	glass.run()

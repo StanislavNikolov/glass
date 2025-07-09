@@ -3,21 +3,26 @@ package glass
 Theme :: enum { Light, Dark }
 
 Window :: struct {
-	using w: _Window, // OS-specific window stuff
+	on_render: #type proc(), // called by the OS when you are requested to render
+	setup: #type proc(), // only called once after opengl is loaded
 
-	on_render: #type proc(), // feel free to change this pointer to another proc at any time
-	setup: #type proc(), // only called once
+	size: [2]f32, // client/drawale area only, ignores the titlebar
+	scale: f32, // you should render at this scale. 1.25 means "draw everything 1.25 times bigger"
+	theme: Theme, // change your colorscheme to match the os
+	focused: bool, // maybe show a "paused" screen if you are making a game
 
-	position: [2]f32, // window's top-left position; not supported on wayland
-	scale: f32, // you should render at this scale
-	size: [2]f32, // window size in pixels
-	theme: Theme,
-	focused: bool,
-
+	/* Inputs */
 	keys: [256]bool, // keys[.A] to get if 'A' is pressed
 	pointer: ^Pointer, // Primary pointer. Always valid. Use this if you just care about the basics.
 	pointers: [dynamic]Pointer,
-	gamepads: [dynamic]Gamepad
+	gamepads: [dynamic]Gamepad,
+
+	/* Rarely needed edge-case stuff */
+	position: [2]f32,
+	outer_position: [2]f32,
+	titlebar: [2]f32, // The size of the titlebar
+
+	using w: _Window, // OS-specific stuff
 }
 
 Gamepad :: struct {

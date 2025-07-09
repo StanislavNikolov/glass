@@ -108,15 +108,36 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		return 0
 	case win.WM_ERASEBKGND:
 		return 0
-	case win.WM_SIZE:
+	case win.WM_WINDOWPOSCHANGED:
 		w := handle2win[hwnd]
 		if w == nil { w = curr_window }
-		w.size = [2]f32{f32(win.LOWORD(lparam)), f32(win.HIWORD(lparam))}
-		return 0
-	case win.WM_MOVE:
-		w := handle2win[hwnd]
-		if w == nil { w = curr_window }
-		w.position = [2]f32{f32(win.GET_X_LPARAM(lparam)), f32(win.GET_Y_LPARAM(lparam))}
+		/* +--wrect---------+
+		   |                |
+		   |  +-vrect----+  |
+		   |  | titlebar |  |
+		   |  +-crect----+  |
+		   |  |          |  |
+		   |  |  opengl  |  |
+		   |  |          |  |
+		   |  +----------+  |
+		   |                |
+		   +----------------+
+		*/
+
+		wrect, vrect, crect: win.RECT
+		win.DwmGetWindowAttribute(
+			w.os_handle,
+			u32(win.DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS),
+			&vrect,
+			size_of(win.RECT)
+		)
+		win.GetWindowRect(w.os_handle, &wrect)
+		win.GetClientRect(w.os_handle, &crect)
+		w.size = [2]f32{f32(crect.right), f32(crect.bottom)} // crect's left and top are 0
+		// w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
+		w.titlebar = [2]f32{f32(vrect.right-vrect.left), f32(vrect.bottom-vrect.top)-w.size.y}
+		w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
+		w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
 		return 0
 	case win.WM_DPICHANGED:
 		w := handle2win[hwnd]
@@ -152,17 +173,22 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		for &k in w.keys { k = false }
 		return 0
 	case win.WM_SETTINGCHANGE:
+		if lparam == 0 { return 0 }
 		w := handle2win[hwnd]
 		if w == nil { return 0 }
 
-		// TODO: do this without allocations or converting to utf8
-		cnt, ptr := 0, cast([^]u16)cast(uintptr)lparam
-		for ptr[cnt] != 0 { cnt += 1 }
-		s, err := win.utf16_to_utf8(ptr[:cnt], context.allocator)
-		assert(err == nil)
-		defer delete(s)
+		TargetString := "ImmersiveColorSet"
 
-		if s == "ImmersiveColorSet" {
+		ptr := cast([^]u16)cast(uintptr)lparam
+		match := true
+		for i := 0;i < len(TargetString);i += 1 {
+			if ptr[i] == 0 || ptr[i] != u16(TargetString[i]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			fmt.println("Changing theme")
 			w.theme = get_current_theme()
 			set_titlebar_theme(w, w.theme)
 		}
@@ -214,7 +240,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		p.buttons[2] = ((wparam >> 16) & 0x40) != 0
 		p.pos = [2]f32{
 			f32(win.GET_X_LPARAM(lparam)) - w.position.x,
-			f32(win.GET_Y_LPARAM(lparam)) - w.position.y
+			f32(win.GET_Y_LPARAM(lparam)) - w.position.y - w.titlebar.y,
 		}
 		return 0
 	case win.WM_POINTERLEAVE:
@@ -293,6 +319,10 @@ run :: proc() {
 		}
 		win.DwmFlush()
 	}
+}
+
+set_position :: proc(w: ^Window, pos: [2]f32) {
+	win.SetWindowPos(w.os_handle, nil, i32(pos.x), i32(pos.y), 0, 0, win.SWP_NOSIZE | win.SWP_NOZORDER)
 }
 
 set_title :: proc(w: ^Window, title: string) {

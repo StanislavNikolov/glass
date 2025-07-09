@@ -20,7 +20,7 @@ set_icon()         | ❌      | ❌    | ❌              | ❌
 hide_cursor()      | ❌      | ❌    | ❌              | ❌
 set_min_size()     | ❌      | ❌    | ❌              | ❌
 set_size()         | ❌      | ❌    | ❌              | ❌
-set_posisition()   | ❌      | ❌    | 💀              | ❌
+set_posisition()   | ☑️       | ❌    | 💀              | ❌
 
 ☑️  - works!  
 ❌ - not yet implemented  
