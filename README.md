@@ -8,11 +8,12 @@ mouse position     | ☑️       | ☑️     | ❌              | ❌
 scale (DPI)        | ☑️       | ❌    | ❌              | ❌
 theme              | ☑️       | ❌    | ❌              | ❌
 transparent windows| ❌      | ❌    | ☑️               | ❌
-mouse buttons      | ☑️       | ☑️     | ❌              | ❌
+mouse input        | ☑️       | ☑️     | ❌              | ❌
 keyboard buttons   | ☑️       | ❌    | ❌              | ❌
 keyboard languages | ❌      | ❌    | ❌              | ❌
-touch state        | ❌      | ❌    | ❌              | ❌
-pen state          | ❌      | ❌    | ❌              | ❌
+touch input        | ☑️       | ❌    | ❌              | ❌
+pen input          | ☑️       | ❌    | ❌              | ❌
+gamepad input      | ❌      | ❌    | ❌              | ❌
 window position    | ☑️       | ☑️     | 💀              | ❌
 set_title()        | ❌      | ☑️     | ❌              | ❌
 set_icon()         | ❌      | ❌    | ❌              | ❌

@@ -48,15 +48,12 @@ render :: proc() {
 	gl.Clear(gl.COLOR_BUFFER_BIT)
 	gl.Uniform2f(loc_window_size, window.size.x, window.size.y)
 
-	//for i in 0..<len(box_positions) {
-		//draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, box_colors[i])
-	//}
-	// draw_rect(box_positions[i].x, box_positions[i].y, 20, 20, 
 	color := [4]u8{0,0,0,255}
-	if window.buttons[0] { color.r = 255 }
-	if window.buttons[1] { color.g = 255 }
-	if window.buttons[2] { color.b = 255 }
-	draw_rect(window.mouse.x, window.mouse.y, 20, 20, color)
+	if window.pointer.buttons[0] { color.r = 255 }
+	if window.pointer.buttons[1] { color.g = 255 }
+	if window.pointer.buttons[2] { color.b = 255 }
+	draw_rect(window.pointer.pos.x-11, window.pointer.pos.y-11, 22, 22, [4]u8{255,255,255,255})
+	draw_rect(window.pointer.pos.x-10, window.pointer.pos.y-10, 20, 20, color)
 
 	for i in 0..<64 {
 		draw_rect(10, f32(i)*12, 20, 10, [4]u8{u8(i*4),0,0,255})
@@ -73,13 +70,12 @@ render :: proc() {
 	for time.diff(times[0], now)  > time.Second {
 		pop_front(&times)
 	}
-	// fmt.println("Renders last second", len(times))
 
-	for i in 0..=255 {
-		if window.keys[i] {
-			fmt.println(glass.Key(i))
-		}
-	}
+	// for i in 0..=255 {
+	// 	if window.keys[i] {
+	// 		fmt.println(glass.Key(i))
+	// 	}
+	// }
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */

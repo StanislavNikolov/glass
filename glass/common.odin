@@ -8,23 +8,45 @@ Window :: struct {
 	on_render: #type proc(), // feel free to change this pointer to another proc at any time
 	setup: #type proc(), // only called once
 
-	position: [2]f32, // not supported on wayland
+	position: [2]f32, // window's top-left position; not supported on wayland
 	scale: f32, // you should render at this scale
 	size: [2]f32, // window size in pixels
-	mouse: [2]f32, // position of the mouse relative to the window
-	buttons: [3]bool, // 0=left, 1=right, 2=middle
-	keys: [256]bool,
 	theme: Theme,
 	focused: bool,
+
+	keys: [256]bool, // keys[.A] to get if 'A' is pressed
+	pointer: ^Pointer, // Primary pointer. Always valid. Use this if you just care about the basics.
+	pointers: [dynamic]Pointer,
+	gamepads: [dynamic]Gamepad
 }
 
-import "core:fmt"
+Gamepad :: struct {
+	leftstick: [2]f32,
+	rightstick: [2]f32,
+	dpad: [4]bool,
+	buttons: [4]bool,
+	triggers: [4]f32, // sholders, paddles, whatever you call them
+}
+
+Pointer :: struct {
+	type: enum { Mouse, Touchpad, Touchscreen, Pen, /* Eyegaze, NeuralInterface, Injectoplactor */ },
+	id: u32, // os-specific unique identifier
+	pos: [2]f32,
+	buttons: [5]bool,
+	wheel: [2]f32, // wheel delta in pixels
+	tilt: [2]f32,
+	pressure: f32,
+	down: bool, // if false, then the pointer is hovering.
+}
+
 create_window :: proc($title: string, width, height: f32, setup, on_render: #type proc()) -> ^Window {
 	w := new(Window)
 	w.setup = setup
 	w.on_render = on_render
 	w.size = [2]f32{width, height}
 	w.scale = 1
+	append(&w.pointers, Pointer{})
+	w.pointer = &w.pointers[0]
 	_create_window(title, w)
 	return w
 }

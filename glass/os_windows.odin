@@ -15,6 +15,7 @@ handle2win: map[win.HWND]^Window
 
 _create_window :: proc ($title: string, w: ^Window) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+	win.EnableMouseInPointer(true)
 
 	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
 	assert(instance != nil, "Failed to fetch current instance")
@@ -83,6 +84,10 @@ render :: proc(w: ^Window) {
 
 @private
 win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
+	// HACK: Some events like WM_SIZE and WM_MOVE are sent before window
+	// creation is finished That's why curr_window is set before calling
+	// win.CreateWindow
+
 	context = runtime.default_context()
 	switch(msg) {
 	// case win.WM_GETMINMAXINFO:
@@ -93,9 +98,6 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	// 	win.PostQuitMessage(0)
 	// case win.WM_CREATE:
 	// 	return 0 // -1 = cancel creation
-	// case win.WM_ACTIVATE: // focused?
-	// 	fmt.println("focused or unfocused", wparam)
-	// 	return 0
 	case win.WM_PAINT:
 		w := handle2win[hwnd]
 		if w == nil { return 0 }
@@ -108,25 +110,13 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		return 0
 	case win.WM_SIZE:
 		w := handle2win[hwnd]
-		if w == nil {
-			// HACK: WM_SIZE is sent before window creation is finished
-			// That's why curr_window is set before calling win.CreateWindow
-			w = curr_window
-		}
+		if w == nil { w = curr_window }
 		w.size = [2]f32{f32(win.LOWORD(lparam)), f32(win.HIWORD(lparam))}
 		return 0
 	case win.WM_MOVE:
 		w := handle2win[hwnd]
-		if w == nil { return 0 }
-		w.position = [2]f32{f32(win.LOWORD(lparam)), f32(win.HIWORD(lparam))}
-		return 0
-	case win.WM_MOUSEMOVE, win.WM_LBUTTONDOWN, win.WM_LBUTTONUP, win.WM_RBUTTONDOWN, win.WM_RBUTTONUP, win.WM_MBUTTONDOWN, win.WM_MBUTTONUP:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
-		w.buttons[0] = (wparam & win.MK_LBUTTON) != 0
-		w.buttons[1] = (wparam & win.MK_RBUTTON) != 0
-		w.buttons[2] = (wparam & win.MK_MBUTTON) != 0
-		w.mouse = [2]f32{f32(win.GET_X_LPARAM(lparam)), f32(win.GET_Y_LPARAM(lparam))}
+		if w == nil { w = curr_window }
+		w.position = [2]f32{f32(win.GET_X_LPARAM(lparam)), f32(win.GET_Y_LPARAM(lparam))}
 		return 0
 	case win.WM_DPICHANGED:
 		w := handle2win[hwnd]
@@ -178,8 +168,79 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		}
 
 		return 0
-	// case win.WM_NCHITTEST, win.WM_SETCURSOR: // useless
-	// 	return 0
+	case win.WM_POINTERUPDATE, win.WM_POINTERDOWN, win.WM_POINTERUP:
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+		pointerid := u32(wparam & 0xffff)
+
+		if len(w.pointers) == 1 && w.pointers[0].id == 0 {
+			// This is the fake pointer glass creates. Now that we have info
+			// about a real pointer, we can delete this.
+			clear(&w.pointers)
+		}
+
+		p: ^Pointer
+		for &pointer in w.pointers {
+			if pointer.id == pointerid {
+				p = &pointer
+			}
+		}
+		if p == nil {
+			info: win.POINTER_INFO
+			win.GetPointerInfo(pointerid, &info)
+			append(&w.pointers, Pointer{})
+			p = &w.pointers[len(w.pointers)-1]
+			p.id = info.pointerId
+			switch info.pointerType {
+				case .PT_MOUSE:      p.type = .Mouse
+				case .PT_TOUCH:      p.type = .Touchscreen
+				case .PT_PEN:        p.type = .Pen
+				case .PT_TOUCHPAD:   p.type = .Touchpad /* Never gets reported? */
+				case .PT_POINTER:    p.type = .Touchscreen /* What is this non-touch non-mouse pointer?! */
+			}
+			if .primary in info.pointerFlags { w.pointer = p }
+		}
+
+		if p.type == .Pen {
+			info: win.POINTER_PEN_INFO
+			win.GetPointerPenInfo(pointerid, &info)
+			p.pressure = f32(info.pressure) / 1024
+			p.tilt.x = f32(info.tiltX)
+			p.tilt.y = f32(info.tiltY)
+		}
+
+		p.buttons[0] = ((wparam >> 16) & 0x10) != 0
+		p.buttons[1] = ((wparam >> 16) & 0x20) != 0
+		p.buttons[2] = ((wparam >> 16) & 0x40) != 0
+		p.pos = [2]f32{
+			f32(win.GET_X_LPARAM(lparam)) - w.position.x,
+			f32(win.GET_Y_LPARAM(lparam)) - w.position.y
+		}
+		return 0
+	case win.WM_POINTERLEAVE:
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+		pointerid := u32(wparam & 0xffff)
+		for i in 0..<len(w.pointers) {
+			if w.pointers[i].id == pointerid && w.pointers[i].type != .Mouse {
+				unordered_remove(&w.pointers, i)
+				w.pointer = &w.pointers[0] // TODO [0] is not sure to be the primary poitner
+				break
+			}
+		}
+		assert(len(w.pointers) >= 1)
+		return 0
+	case win.WM_POINTERWHEEL, win.WM_POINTERHWHEEL:
+		w := handle2win[hwnd]
+		if w == nil { return 0 }
+		pointerid := u32(wparam & 0xffff)
+		delta := i16(wparam>>16)
+		for &pointer in w.pointers {
+			if pointer.id == pointerid {
+				pointer.wheel[0 if msg == win.WM_POINTERWHEEL else 1] += f32(delta)
+			}
+		}
+	 	return 0
 	case:
 		// fmt.printfln("unhandled message 0x%x %d %d", msg, wparam, lparam)
 		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -228,9 +289,9 @@ run :: proc() {
 
 		for _, w in handle2win {
 			render(w)
+			for &p in w.pointers { p.wheel = 0 }
 		}
 		win.DwmFlush()
-
 	}
 }
 
