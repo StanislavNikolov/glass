@@ -1,20 +1,15 @@
 package example
 
 import "core:fmt"
-import "core:math/rand"
 import "core:time"
-import "core:log"
 
 import "glass"
 import gl "vendor:OpenGL"
 
-times: [dynamic]time.Time
+fps: int
+last: time.Time
 window: ^glass.Window
-
-N :: 100
 loc_window_size: i32
-box_positions: [N][2]f32
-box_colors: [N][4]u8
 
 ShapePoint :: struct {
 	x, y: f32,
@@ -65,31 +60,17 @@ render :: proc() {
 		draw_rect(70, f32(i)*12, 20, 10, [4]u8{0,0,u8(i*4),255})
 	}
 
-	now := time.now()
-	append(&times, now)
-	for time.diff(times[0], now)  > time.Second {
-		pop_front(&times)
+	fps += 1
+	if time.since(last) > time.Second {
+		fmt.println("FPS:", fps)
+		fps = 0
+		last = time.now()
 	}
-	title := fmt.aprintf("FPS: %d", len(times))
-	defer delete(title)
-	glass.set_title(window, title)
-	if window.keys[glass.Key.W] { glass.set_position(window, window.outer_position+[2]f32{ 0,-1}) }
-	if window.keys[glass.Key.A] { glass.set_position(window, window.outer_position+[2]f32{-1, 0}) }
-	if window.keys[glass.Key.S] { glass.set_position(window, window.outer_position+[2]f32{ 0,+1}) }
-	if window.keys[glass.Key.D] { glass.set_position(window, window.outer_position+[2]f32{+1, 0}) }
-
-	//glass.set_position(window, 10)
-
-	// for i in 0..=255 {
-	// 	if window.keys[i] {
-	// 		fmt.println(glass.Key(i))
-	// 	}
-	// }
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
 setup :: proc() {
-	fmt.println("setup called")
+	//fmt.println("setup called")
 	vertex_shader_code :: `
 	#version 410 core
 	uniform vec2 window_size;
@@ -116,7 +97,7 @@ setup :: proc() {
 	}
 	`
 
-	fmt.println(gl.GetString(gl.VENDOR), gl.GetString(gl.VERSION), gl.GetString(gl.RENDERER))
+	//fmt.println(gl.GetString(gl.VENDOR), gl.GetString(gl.VERSION), gl.GetString(gl.RENDERER))
 
 	program, ok := gl.load_shaders_source(vertex_shader_code, fragment_shader_code)
 	gl.UseProgram(program)
@@ -135,15 +116,6 @@ setup :: proc() {
 main :: proc() {
 	/* Glass will do all the OS-specific stuff needed to create a window */
 	window = glass.create_window("Glass", 1200, 800, setup, render)
-
-	for &p in box_positions {
-		p.x = rand.float32_range(0, window.size.x)
-		p.y = rand.float32_range(0, window.size.y)
-	}
-	for &c in box_colors {
-		_ = rand.read(c[:])
-		c[3] = 255
-	}
 
 	glass.set_position(window, 0)
 

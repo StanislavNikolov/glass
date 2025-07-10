@@ -20,6 +20,7 @@ Window :: struct {
 	/* Rarely needed edge-case stuff */
 	position: [2]f32,
 	outer_position: [2]f32,
+	outer_size: [2]f32,
 	titlebar: [2]f32, // The size of the titlebar
 
 	using w: _Window, // OS-specific stuff

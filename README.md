@@ -19,7 +19,7 @@ set_title()        | ☑️       | ☑️     | ❌              | ❌
 set_icon()         | ❌      | ❌    | ❌              | ❌
 hide_cursor()      | ❌      | ❌    | ❌              | ❌
 set_min_size()     | ❌      | ❌    | ❌              | ❌
-set_size()         | ❌      | ❌    | ❌              | ❌
+set_size()         | ☑️       | ❌    | ❌              | ❌
 set_posisition()   | ☑️       | ❌    | 💀              | ❌
 
 ☑️  - works!  

@@ -2,7 +2,6 @@ package glass
 
 import win "core:sys/windows"
 import "base:runtime"
-import "core:fmt"
 import gl "vendor:OpenGL"
 
 _Window :: struct {
@@ -75,11 +74,11 @@ _create_window :: proc ($title: string, w: ^Window) {
 render :: proc(w: ^Window) {
 	curr_window = w
 	win.wglMakeCurrent(w.device_context, w.gl_context)
+	// fmt.println("render", w.size)
 	gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
 	if w.on_render != nil {
 		w.on_render()
 	}
-	win.SwapBuffers(w.device_context)
 }
 
 @private
@@ -98,14 +97,14 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	// 	win.PostQuitMessage(0)
 	// case win.WM_CREATE:
 	// 	return 0 // -1 = cancel creation
-	case win.WM_PAINT:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
-		ps: win.PAINTSTRUCT
-		hdc := win.BeginPaint(w.os_handle, &ps)
-		render(w)
-		win.EndPaint(w.os_handle, &ps)
-		return 0
+	// case win.WM_PAINT: // TODO this is useless?
+	// 	w := handle2win[hwnd]
+	// 	if w == nil { return 0 }
+	// 	ps: win.PAINTSTRUCT
+	// 	hdc := win.BeginPaint(w.os_handle, &ps)
+	// 	render(w)
+	// 	win.EndPaint(w.os_handle, &ps)
+	// 	return 0
 	case win.WM_ERASEBKGND:
 		return 0
 	case win.WM_WINDOWPOSCHANGED:
@@ -138,6 +137,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		w.titlebar = [2]f32{f32(vrect.right-vrect.left), f32(vrect.bottom-vrect.top)-w.size.y}
 		w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
 		w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
+		w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
 		return 0
 	case win.WM_DPICHANGED:
 		w := handle2win[hwnd]
@@ -188,7 +188,6 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 			}
 		}
 		if match {
-			fmt.println("Changing theme")
 			w.theme = get_current_theme()
 			set_titlebar_theme(w, w.theme)
 		}
@@ -302,7 +301,6 @@ get_current_theme :: proc() -> Theme {
 	)
 }
 
-
 run :: proc() {
 	for {
 		msg: win.MSG
@@ -314,15 +312,22 @@ run :: proc() {
         }
 
 		for _, w in handle2win {
-			render(w)
+		 	render(w)
 			for &p in w.pointers { p.wheel = 0 }
 		}
 		win.DwmFlush()
+		for _, w in handle2win {
+			win.SwapBuffers(w.device_context)
+		}
 	}
 }
 
 set_position :: proc(w: ^Window, pos: [2]f32) {
 	win.SetWindowPos(w.os_handle, nil, i32(pos.x), i32(pos.y), 0, 0, win.SWP_NOSIZE | win.SWP_NOZORDER)
+}
+
+set_size :: proc(w: ^Window, size: [2]f32) {
+	win.SetWindowPos(w.os_handle, nil, 0, 0, i32(size.x), i32(size.y), win.SWP_NOMOVE | win.SWP_NOZORDER)
 }
 
 set_title :: proc(w: ^Window, title: string) {
