@@ -19,6 +19,7 @@ main :: proc() {
 	setup()
 
 	fps, last := 0, time.now()
+	ballx, balldx: f32 = 0, 1
 
 	for !glfw.WindowShouldClose(window) {
 		glfw.PollEvents()
@@ -27,10 +28,15 @@ main :: proc() {
 		gl.Viewport(0,0,w,h)
 		gl.Uniform2f(loc_window_size, f32(w), f32(h))
 
-		gl.ClearColor(0, 0, 0, 255)
+		gl.ClearColor(255, 255, 255, 255)
 		gl.Clear(gl.COLOR_BUFFER_BIT)
 		mx, my := glfw.GetCursorPos(window)
 		draw_rect(f32(mx)-10, f32(my)-10, 20, 20, [4]u8{255,0,0,255})
+
+		if ballx+20 >= f32(w) && balldx == 1 { balldx = -1 }
+		if ballx < 0 && balldx == -1 { balldx = 1 }
+		ballx += balldx * 10
+		draw_rect(ballx-10, f32(h)/2-10, 20, 20, [4]u8{128,50,170,255})
 
 		fps += 1
 		if time.since(last) > time.Second {

@@ -98,6 +98,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	// case win.WM_CREATE:
 	// 	return 0 // -1 = cancel creation
 	// case win.WM_PAINT: // TODO this is useless?
+	// 	fmt.println("wm paint")
 	// 	w := handle2win[hwnd]
 	// 	if w == nil { return 0 }
 	// 	ps: win.PAINTSTRUCT
@@ -105,9 +106,52 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	// 	render(w)
 	// 	win.EndPaint(w.os_handle, &ps)
 	// 	return 0
-	case win.WM_ERASEBKGND:
-		return 0
+	// case win.WM_ERASEBKGND:
+	// 	fmt.println("erase?")
+	// 	return 0
+
+	/* Here's how resizing windows in windows is supposed to work:
+	   1) The OS? adds a WM_SYSCOMMAND message with SC_SIZE parameter to the queue.
+	   2) Our event loop dispatches it to this win_proc.
+	   3) This win_proc calls DefWindowProc.
+	   4) DefWindowProc begins a blocking loop
+	   5) This blocking loop waits for WM_MOUSEMOVE or whatever and calls
+	   SetWindowPos, then it calls this win_proc with WM_PAINT (if the window
+	   got bigger), WM_WINDOWPOSCHANGED, etc.
+
+
+	   This means we don't get to render at the compositor's refresh rate -
+	   only when the mouse moves. This sucks! SDL gets around this by making a
+	   timer. Alternatively we could implement our own moving/resizing code. I
+	   was very surprised to learn this is not the window manager's job. Every
+	   application takes care of itself!
+	   */
+	case win.WM_SYSCOMMAND:
+		fmt.printfln("syscommand {:x}", wparam&0xFFF0)
+		if wparam&0xFFF0 == win.SC_SIZE {
+			return 0
+		}
+		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+	// case win.WM_ENTERSIZEMOVE:
+	// 	w := handle2win[hwnd]
+	// 	if w == nil { w = curr_window }
+	// 	win.SetTimer(w.os_handle, 0x0B00B135/*random number*/, 0, nil)
+	// 	fmt.println("enter size move")
+	// 	return 0
+	// case win.WM_TIMER:
+	// 	if wparam == 0x0B00B135 { // the random number from WM_ENTERSIZEMOVE
+	// 		w := handle2win[hwnd]
+	// 		render(w)
+	// 		for &p in w.pointers { p.wheel = 0 }
+	// 		win.DwmFlush()
+	// 		win.SwapBuffers(w.device_context)
+	// 		return 0
+	// 	}
+	// 	fmt.println("timer", wparam)
+	// 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 	case win.WM_WINDOWPOSCHANGED:
+		fmt.println("poschanged")
 		w := handle2win[hwnd]
 		if w == nil { w = curr_window }
 		/* +--wrect---------+
@@ -122,7 +166,6 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		   |                |
 		   +----------------+
 		*/
-
 		wrect, vrect, crect: win.RECT
 		win.DwmGetWindowAttribute(
 			w.os_handle,
@@ -133,12 +176,12 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		win.GetWindowRect(w.os_handle, &wrect)
 		win.GetClientRect(w.os_handle, &crect)
 		w.size = [2]f32{f32(crect.right), f32(crect.bottom)} // crect's left and top are 0
-		// w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
 		w.titlebar = [2]f32{f32(vrect.right-vrect.left), f32(vrect.bottom-vrect.top)-w.size.y}
 		w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
 		w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
 		w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
 		return 0
+
 	case win.WM_DPICHANGED:
 		w := handle2win[hwnd]
 		if w == nil { return 0 }
@@ -301,6 +344,7 @@ get_current_theme :: proc() -> Theme {
 	)
 }
 
+import "core:fmt"
 run :: proc() {
 	for {
 		msg: win.MSG

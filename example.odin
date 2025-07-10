@@ -50,6 +50,12 @@ render :: proc() {
 	draw_rect(window.pointer.pos.x-11, window.pointer.pos.y-11, 22, 22, [4]u8{255,255,255,255})
 	draw_rect(window.pointer.pos.x-10, window.pointer.pos.y-10, 20, 20, color)
 
+	@static ballx, balldx: f32 = 0, 1
+	if ballx+20 >= window.size.x && balldx == 1 { balldx = -1 }
+	if ballx < 0 && balldx == -1 { balldx = 1 }
+	ballx += balldx * 10
+	draw_rect(ballx-10, window.size.y/2-10, 20, 20, [4]u8{128,50,170,255})
+
 	for i in 0..<64 {
 		draw_rect(10, f32(i)*12, 20, 10, [4]u8{u8(i*4),0,0,255})
 	}
