@@ -8,11 +8,19 @@ _Window :: struct {
 	os_handle: win.HWND,
 	gl_context: win.HGLRC,
 	device_context: win.HDC,
+
+	resize_mode: bool,
+	hittest: int, // result of the last WM_NCHITTEST
+
+	move_mode: bool,
+	// used during move_mode; difference between the pointer and the window's
+	// top-left corner when the move started
+	move_delta: [2]i32,
 }
 
 handle2win: map[win.HWND]^Window
 
-_create_window :: proc ($title: string, w: ^Window) {
+_create_window :: proc ($title: string, w: ^Window, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
@@ -31,19 +39,24 @@ _create_window :: proc ($title: string, w: ^Window) {
 
 	assert(class != 0, "Class creation failed")
 
+	// HACK: Some events are sent before window creation is finished. That's
+	// why curr_window is set before calling win.CreateWindow
 	curr_window = w
 	w.os_handle = win.CreateWindowW(class_name,
 		win.L(title),
 		win.WS_OVERLAPPEDWINDOW | win.WS_VISIBLE | win.CS_OWNDC,
-		win.CW_USEDEFAULT, win.CW_USEDEFAULT, win.CW_USEDEFAULT, win.CW_USEDEFAULT,
+		win.CW_USEDEFAULT, win.CW_USEDEFAULT, i32(width), i32(height),
 		nil, nil, instance, nil
 	)
 	handle2win[w.os_handle] = w
+	assert(w.os_handle != nil, "Window creation Failed")
 
+	// HACK: during creation WM_WINDOWNPROCCHANGED is called, but GetWindowRect
+	// does not return proper values. So we call it manually once after window
+	// creation.
+	update_window_size(w)
 	dpi := win.GetDpiForWindow(w.os_handle)
 	w.scale = f32(dpi)/96
-
-	assert(w.os_handle != nil, "Window creation Failed")
 
 	pfd := win.PIXELFORMATDESCRIPTOR {
 		nSize = size_of(win.PIXELFORMATDESCRIPTOR),
@@ -74,117 +87,120 @@ _create_window :: proc ($title: string, w: ^Window) {
 render :: proc(w: ^Window) {
 	curr_window = w
 	win.wglMakeCurrent(w.device_context, w.gl_context)
-	// fmt.println("render", w.size)
 	gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
 	if w.on_render != nil {
 		w.on_render()
 	}
+	for &p in w.pointers { p.wheel = 0 }
 }
 
 @private
 win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
-	// HACK: Some events like WM_SIZE and WM_MOVE are sent before window
-	// creation is finished That's why curr_window is set before calling
-	// win.CreateWindow
-
 	context = runtime.default_context()
+
+	// asd := time.now()
+	// fmt.printfln("CALLED {} %d %d", win.msg(msg), wparam, lparam)
+	// defer if time.since(asd) > 200 * time.Microsecond { fmt.println(win.msg(msg), "took", time.since(asd)) }
+
 	switch(msg) {
-	// case win.WM_GETMINMAXINFO:
-	// 	// Called once initially. Maybe add support for min window size?
-	// 	return 0
-	// case win.WM_DESTROY:
-	// 	fmt.println("destroy?")
-	// 	win.PostQuitMessage(0)
-	// case win.WM_CREATE:
-	// 	return 0 // -1 = cancel creation
-	// case win.WM_PAINT: // TODO this is useless?
-	// 	fmt.println("wm paint")
-	// 	w := handle2win[hwnd]
-	// 	if w == nil { return 0 }
-	// 	ps: win.PAINTSTRUCT
-	// 	hdc := win.BeginPaint(w.os_handle, &ps)
-	// 	render(w)
-	// 	win.EndPaint(w.os_handle, &ps)
-	// 	return 0
-	// case win.WM_ERASEBKGND:
-	// 	fmt.println("erase?")
-	// 	return 0
-
 	/* Here's how resizing windows in windows is supposed to work:
-	   1) The OS? adds a WM_SYSCOMMAND message with SC_SIZE parameter to the queue.
-	   2) Our event loop dispatches it to this win_proc.
-	   3) This win_proc calls DefWindowProc.
-	   4) DefWindowProc begins a blocking loop
-	   5) This blocking loop waits for WM_MOUSEMOVE or whatever and calls
-	   SetWindowPos, then it calls this win_proc with WM_PAINT (if the window
-	   got bigger), WM_WINDOWPOSCHANGED, etc.
-
+	   1) The OS? sends NC_POINTERDOWN message.
+	   2) DefWindowProc consumes it and turns it into WM_SYSCOMMAND message
+	      with SC_SIZE parameter to the queue.
+	   3) DefWindowProc consumes it and begins a blocking loop.
+	   4) This blocking loop waits for WM_MOUSEMOVE or whatever and calls
+	      SetWindowPos, then it calls this win_proc with WM_PAINT (if the window
+	      got bigger), WM_WINDOWPOSCHANGED, etc.
 
 	   This means we don't get to render at the compositor's refresh rate -
 	   only when the mouse moves. This sucks! SDL gets around this by making a
-	   timer. Alternatively we could implement our own moving/resizing code. I
-	   was very surprised to learn this is not the window manager's job. Every
-	   application takes care of itself!
+	   timer, but windows timers have a min interval of 10ms. Instead we
+	   implement our own moving/resizing code. I was very surprised to learn
+	   this is not the window manager's job. Every application takes care of
+	   itself!
 	   */
 	case win.WM_SYSCOMMAND:
-		fmt.printfln("syscommand {:x}", wparam&0xFFF0)
+		w := handle2win[hwnd] or_else curr_window
 		if wparam&0xFFF0 == win.SC_SIZE {
+			w.resize_mode = true
+			win.SetCapture(w.os_handle)
+			return 0
+		}
+		if wparam&0xFFF0 == win.SC_MOVE {
+			w.move_mode = true
+			win.SetCapture(w.os_handle)
 			return 0
 		}
 		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 
-	// case win.WM_ENTERSIZEMOVE:
-	// 	w := handle2win[hwnd]
-	// 	if w == nil { w = curr_window }
-	// 	win.SetTimer(w.os_handle, 0x0B00B135/*random number*/, 0, nil)
-	// 	fmt.println("enter size move")
-	// 	return 0
-	// case win.WM_TIMER:
-	// 	if wparam == 0x0B00B135 { // the random number from WM_ENTERSIZEMOVE
-	// 		w := handle2win[hwnd]
-	// 		render(w)
-	// 		for &p in w.pointers { p.wheel = 0 }
-	// 		win.DwmFlush()
-	// 		win.SwapBuffers(w.device_context)
-	// 		return 0
-	// 	}
-	// 	fmt.println("timer", wparam)
-	// 	return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+	case win.WM_NCPOINTERDOWN:
+		w := handle2win[hwnd] or_else curr_window
+		x, y := win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)
+		r: win.RECT
+		win.GetWindowRect(w.os_handle, &r)
+		w.move_delta = [2]i32{r.left-x, r.top-y}
+		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+	case win.WM_NCHITTEST:
+		w := handle2win[hwnd] or_else curr_window
+		w.hittest = win.DefWindowProcW(hwnd, msg, wparam, lparam)
+		return w.hittest
+
+	case win.WM_NCPOINTERUP:
+		w := handle2win[hwnd] or_else curr_window
+		if w.resize_mode || w.move_mode {
+			win.ReleaseCapture()
+			w.resize_mode = false
+			w.move_mode = false
+			return 0
+		}
+		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+	case win.WM_NCPOINTERUPDATE:
+		w := handle2win[hwnd] or_else curr_window
+		x, y := win.GET_X_LPARAM(lparam), win.GET_Y_LPARAM(lparam)
+		if w.resize_mode {
+			r: win.RECT
+			win.GetWindowRect(w.os_handle, &r)
+			flags: u32 = win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_NOOWNERZORDER | win.SWP_NOSENDCHANGING | win.SWP_NOREDRAW
+			if w.hittest == win.HTBOTTOM {
+				win.SetWindowPos(w.os_handle, nil, r.left, r.top, r.right-r.left, y-r.top, flags)
+			}
+			if w.hittest == win.HTRIGHT {
+				win.SetWindowPos(w.os_handle, nil, r.left, r.top, x-r.left, r.bottom-r.top, flags)
+			}
+			if w.hittest == win.HTBOTTOMRIGHT {
+				win.SetWindowPos(w.os_handle, nil, r.left, r.top, x-r.left, y-r.top, flags)
+			}
+			if w.hittest == win.HTBOTTOMLEFT {
+				win.SetWindowPos(w.os_handle, nil, x, r.top, r.right-x, y-r.top, flags)
+			}
+			if w.hittest == win.HTLEFT {
+				win.SetWindowPos(w.os_handle, nil, x, r.top, r.right-x, r.bottom-r.top, flags)
+			}
+			if w.hittest == win.HTTOP {
+				win.SetWindowPos(w.os_handle, nil, r.left, y, r.right-r.left, r.bottom-y, flags)
+			}
+			if w.hittest == win.HTTOPLEFT {
+				win.SetWindowPos(w.os_handle, nil, x, y, r.right-x, r.bottom-y, flags)
+			}
+			if w.hittest == win.HTTOPRIGHT {
+				win.SetWindowPos(w.os_handle, nil, r.left, y, x-r.left, r.bottom-y, flags)
+			}
+		} else if w.move_mode {
+			flags: u32 = win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_NOOWNERZORDER | win.SWP_NOSENDCHANGING | win.SWP_NOREDRAW
+			win.SetWindowPos(w.os_handle, nil, x+w.move_delta.x, y+w.move_delta.y, 0, 0, flags)
+		}
+		
+		return 0
+
 	case win.WM_WINDOWPOSCHANGED:
-		fmt.println("poschanged")
-		w := handle2win[hwnd]
-		if w == nil { w = curr_window }
-		/* +--wrect---------+
-		   |                |
-		   |  +-vrect----+  |
-		   |  | titlebar |  |
-		   |  +-crect----+  |
-		   |  |          |  |
-		   |  |  opengl  |  |
-		   |  |          |  |
-		   |  +----------+  |
-		   |                |
-		   +----------------+
-		*/
-		wrect, vrect, crect: win.RECT
-		win.DwmGetWindowAttribute(
-			w.os_handle,
-			u32(win.DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS),
-			&vrect,
-			size_of(win.RECT)
-		)
-		win.GetWindowRect(w.os_handle, &wrect)
-		win.GetClientRect(w.os_handle, &crect)
-		w.size = [2]f32{f32(crect.right), f32(crect.bottom)} // crect's left and top are 0
-		w.titlebar = [2]f32{f32(vrect.right-vrect.left), f32(vrect.bottom-vrect.top)-w.size.y}
-		w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
-		w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
-		w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
+		w := handle2win[hwnd] or_else curr_window
+		update_window_size(w)
 		return 0
 
 	case win.WM_DPICHANGED:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 		w.scale = f32(win.LOWORD(wparam))/96
 		return 0
 	case win.WM_KEYDOWN, win.WM_KEYUP, win.WM_SYSKEYDOWN, win.WM_SYSKEYUP:
@@ -192,9 +208,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		// don't get the matching UP event. To fix that we have to register
 		// hooks, hotkeys or other shenanigans. 
 		// if wparam == win.VK_LWIN { return 0 }
-
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 
 		down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
 		w.keys[Key(wparam)] = down
@@ -210,15 +224,13 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		if w != nil { w.focused = true }
 		return 0
 	case win.WM_KILLFOCUS:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 		w.focused = false
 		for &k in w.keys { k = false }
 		return 0
 	case win.WM_SETTINGCHANGE:
 		if lparam == 0 { return 0 }
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 
 		TargetString := "ImmersiveColorSet"
 
@@ -237,8 +249,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 
 		return 0
 	case win.WM_POINTERUPDATE, win.WM_POINTERDOWN, win.WM_POINTERUP:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 		pointerid := u32(wparam & 0xffff)
 
 		if len(w.pointers) == 1 && w.pointers[0].id == 0 {
@@ -286,8 +297,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		}
 		return 0
 	case win.WM_POINTERLEAVE:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 		pointerid := u32(wparam & 0xffff)
 		for i in 0..<len(w.pointers) {
 			if w.pointers[i].id == pointerid && w.pointers[i].type != .Mouse {
@@ -299,8 +309,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		assert(len(w.pointers) >= 1)
 		return 0
 	case win.WM_POINTERWHEEL, win.WM_POINTERHWHEEL:
-		w := handle2win[hwnd]
-		if w == nil { return 0 }
+		w := handle2win[hwnd] or_else curr_window
 		pointerid := u32(wparam & 0xffff)
 		delta := i16(wparam>>16)
 		for &pointer in w.pointers {
@@ -344,25 +353,52 @@ get_current_theme :: proc() -> Theme {
 	)
 }
 
-import "core:fmt"
+@private update_window_size :: proc(w: ^Window) {
+	/* +--wrect---------+
+	   |                |
+	   |  +-vrect----+  |
+	   |  | titlebar |  |
+	   |  +-crect----+  |
+	   |  |          |  |
+	   |  |  opengl  |  |
+	   |  |          |  |
+	   |  +----------+  |
+	   |                |
+	   +----------------+
+	*/
+	wrect, vrect, crect: win.RECT
+	win.DwmGetWindowAttribute(
+		w.os_handle,
+		u32(win.DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS),
+		&vrect,
+		size_of(win.RECT)
+	)
+	win.GetWindowRect(w.os_handle, &wrect)
+	win.GetClientRect(w.os_handle, &crect)
+	w.size = [2]f32{f32(crect.right), f32(crect.bottom)} // crect's left and top are 0
+	w.titlebar = [2]f32{f32(vrect.right-vrect.left), f32(vrect.bottom-vrect.top)-w.size.y}
+	w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
+	w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
+	w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
+}
+
 run :: proc() {
 	for {
 		msg: win.MSG
 		// ret := win.GetMessageW(&msg, nil, 0, 0)
 		// win.DispatchMessageW(&msg)
+		// begin := time.now()
 		for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
             if msg.message == win.WM_QUIT { return }
             win.DispatchMessageW(&msg)
         }
+		// if time.since(begin) > time.Millisecond {
+		// 	fmt.println("event dispatching took", time.since(begin))
+		// }
 
-		for _, w in handle2win {
-		 	render(w)
-			for &p in w.pointers { p.wheel = 0 }
-		}
+		for _, w in handle2win { render(w) }
 		win.DwmFlush()
-		for _, w in handle2win {
-			win.SwapBuffers(w.device_context)
-		}
+		for _, w in handle2win { win.SwapBuffers(w.device_context) }
 	}
 }
 
@@ -379,3 +415,7 @@ set_title :: proc(w: ^Window, title: string) {
 	defer delete(utf16title)
 	win.SetWindowTextW(w.os_handle, raw_data(utf16title))
 }
+
+hide_cursor :: proc() { win.ShowCursor(false) }
+show_cursor :: proc() { win.ShowCursor(true) }
+set_cursor :: proc(pos: [2]f32) { win.SetCursorPos(i32(pos.x), i32(pos.y)) }

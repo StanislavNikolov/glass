@@ -72,6 +72,8 @@ render :: proc() {
 		fps = 0
 		last = time.now()
 	}
+
+	// glass.set_cursor(window.position + window.size / 2)
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
@@ -122,8 +124,9 @@ setup :: proc() {
 main :: proc() {
 	/* Glass will do all the OS-specific stuff needed to create a window */
 	window = glass.create_window("Glass", 1200, 800, setup, render)
+	// glass.hide_cursor()
 
-	glass.set_position(window, 0)
+	// glass.set_position(window, 0)
 
 	/* OS-specific event loop.  */
 	glass.run()

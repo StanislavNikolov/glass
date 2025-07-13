@@ -53,7 +53,7 @@ create_window :: proc($title: string, width, height: f32, setup, on_render: #typ
 	w.scale = 1
 	append(&w.pointers, Pointer{})
 	w.pointer = &w.pointers[0]
-	_create_window(title, w)
+	_create_window(title, w, width, height)
 	return w
 }
 
