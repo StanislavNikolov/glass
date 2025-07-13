@@ -5,6 +5,7 @@ Theme :: enum { Light, Dark }
 Window :: struct {
 	on_render: #type proc(), // called by the OS when you are requested to render
 	setup: #type proc(), // only called once after opengl is loaded
+	on_close: #type proc(), // called when user requested window to be closed
 
 	size: [2]f32, // client/drawale area only, ignores the titlebar
 	scale: f32, // you should render at this scale. 1.25 means "draw everything 1.25 times bigger"
@@ -55,10 +56,6 @@ create_window :: proc($title: string, width, height: f32, setup, on_render: #typ
 	w.pointer = &w.pointers[0]
 	_create_window(title, w, width, height)
 	return w
-}
-
-close_window :: proc(w: ^Window) {
-	// _close_window(w)
 }
 
 // Whenever on_render is called, this variable is set to the window you are

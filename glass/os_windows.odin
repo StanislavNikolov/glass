@@ -4,7 +4,7 @@ import win "core:sys/windows"
 import "base:runtime"
 import gl "vendor:OpenGL"
 
-_Window :: struct {
+@private _Window :: struct {
 	os_handle: win.HWND,
 	gl_context: win.HGLRC,
 	device_context: win.HDC,
@@ -18,9 +18,9 @@ _Window :: struct {
 	move_delta: [2]i32,
 }
 
-handle2win: map[win.HWND]^Window
+@private handle2win: map[win.HWND]^Window
 
-_create_window :: proc ($title: string, w: ^Window, width, height: f32) {
+@private _create_window :: proc ($title: string, w: ^Window, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
@@ -318,11 +318,26 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 			}
 		}
 	 	return 0
+
+	case win.WM_CLOSE: // User requested to close window
+		w := handle2win[hwnd] or_else curr_window
+		if w.on_close != nil {
+			curr_window = w
+			w.on_close()
+			return 0
+		}
+		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
+	case win.WM_DESTROY:
+		w := handle2win[hwnd] or_else curr_window
+		free(w)
+		delete_key(&handle2win, hwnd)
+		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 	case:
 		// fmt.printfln("unhandled message 0x%x %d %d", msg, wparam, lparam)
 		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 	}
 }
+import "core:fmt"
 
 get_current_theme :: proc() -> Theme {
     value, size: u32 = 0, size_of(u32)
@@ -392,6 +407,7 @@ run :: proc() {
             if msg.message == win.WM_QUIT { return }
             win.DispatchMessageW(&msg)
         }
+		if len(handle2win) == 0 { break }
 		// if time.since(begin) > time.Millisecond {
 		// 	fmt.println("event dispatching took", time.since(begin))
 		// }
@@ -419,3 +435,4 @@ set_title :: proc(w: ^Window, title: string) {
 hide_cursor :: proc() { win.ShowCursor(false) }
 show_cursor :: proc() { win.ShowCursor(true) }
 set_cursor :: proc(pos: [2]f32) { win.SetCursorPos(i32(pos.x), i32(pos.y)) }
+close_window :: proc(w: ^Window) { win.DestroyWindow(w.os_handle) }

@@ -1,13 +1,13 @@
 Feature               | Windows | MacOS | Wayland | X11 
 ----------------------|---------|-------|---------|-------------
 create_window()       | ☑️       | ☑️     | ☑️       | ❌
-close_window()        | ❌      | ❌    | ❌      | ❌
+close_window()        | ☑️       | ❌    | ❌      | ❌
 opengl context        | ☑️       | ☑️     | ☑️       | ❌
 refresh rate sync     | ☑️       | ☑️     | ❌      | ❌
 smooth move/resize    | ☑️       | ❌    | ❌      | ❌
 mouse position        | ☑️       | ☑️     | ❌      | ❌
 scale (DPI)           | ☑️       | ❌    | ❌      | ❌
-theme                 | ☑️       | ❌    | ❌      | ❌
+os theme              | ☑️       | ❌    | ❌      | ❌
 transparent windows   | ❌      | ❌    | ☑️       | ❌
 mouse input           | ☑️       | ☑️     | ❌      | ❌
 keyboard buttons      | ☑️       | ❌    | ❌      | ❌
