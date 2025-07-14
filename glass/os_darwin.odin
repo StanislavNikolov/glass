@@ -26,7 +26,7 @@ _Window :: struct {
 app: ^NS.Application
 delegate: ^NS.WindowDelegate
 GlViewClass: NS.Class
-view2window: map[^intrinsics.objc_object]Window // TODO this will invalidate pointers if many windows are created.
+view2window: map[^intrinsics.objc_object]^Window
 
 // TODO
 NSOpenGLPixelFormatAttribute :: enum i32 {
@@ -39,8 +39,8 @@ NSOpenGLPixelFormatAttribute :: enum i32 {
     ProfileVersion4_1Core = 0x4100   // Add this
 }
 
-macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect) {
-	curr_window = &view2window[self]
+macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
+	curr_window = view2window[self]
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
 	if curr_window.on_render != nil {
 		context = runtime.default_context()
@@ -74,7 +74,7 @@ macos_cb_close :: proc(notif: ^NS.Notification) {
 
 prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
-	curr_window = &view2window[self]
+	curr_window = view2window[self]
 	update_window_size_and_position(curr_window)
 	if curr_window.setup != nil {
 		curr_window.setup()
@@ -119,21 +119,22 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_se
 	// fmt.println("code", keycode)
 }
 
-macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
+import "core:fmt"
+macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthis: rawptr, event: ^NS.Event) {
 	for view, &window in view2window {
 		if view != self { continue }
-		curr_window = &window
+		curr_window = window
 	}
 	pos := event->locationInWindow()
-	curr_window.mouse = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
+	curr_window.pointer.pos = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
 
 	type := event->type()
-	if type == .LeftMouseDown  { curr_window.buttons[0] = true }
-	if type == .LeftMouseUp    { curr_window.buttons[0] = false }
-	if type == .OtherMouseDown { curr_window.buttons[1] = true }
-	if type == .OtherMouseUp   { curr_window.buttons[1] = false }
-	if type == .RightMouseDown { curr_window.buttons[2] = true }
-	if type == .RightMouseUp   { curr_window.buttons[2] = false }
+	if type == .LeftMouseDown  { curr_window.pointer.buttons[0] = true }
+	if type == .LeftMouseUp    { curr_window.pointer.buttons[0] = false }
+	if type == .OtherMouseDown { curr_window.pointer.buttons[1] = true }
+	if type == .OtherMouseUp   { curr_window.pointer.buttons[1] = false }
+	if type == .RightMouseDown { curr_window.pointer.buttons[2] = true }
+	if type == .RightMouseUp   { curr_window.pointer.buttons[2] = false }
 }
 
 opengl_lib: dynlib.Library
@@ -141,7 +142,7 @@ set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
 	ptr^ = dynlib.symbol_address(opengl_lib, string(name))
 }
 
-create_window :: proc(title: string, width, height: f32) -> ^Window {
+_create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	if app == nil {
 		app = NS.Application_sharedApplication() // Slow! 50+ ms
 		NS.Application_setActivationPolicy(app, .Regular)
@@ -186,22 +187,22 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 		dynlib.unload_library(opengl_lib)
 	}
 
-	os_window := NS.Window_alloc()
-	os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
+	w.os_window = NS.Window_alloc()
+	w.os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
 
-	screen := intrinsics.objc_send(^NS.Screen, os_window, "screen")
+	screen := intrinsics.objc_send(^NS.Screen, w.os_window, "screen")
 	screen_size := screen->visibleFrame().size
 	center := NS.Point{
 		(screen_size.width - NS.Float(width))/2,
 		(screen_size.height - NS.Float(height))/2
 	}
-	intrinsics.objc_send(nil, os_window, "setFrameOrigin:", center)
-	os_window->setDelegate(delegate)
-	intrinsics.objc_send(nil, os_window, "setAcceptsMouseMovedEvents:", cast(bool)true)
+	intrinsics.objc_send(nil, w.os_window, "setFrameOrigin:", center)
+	w.os_window->setDelegate(delegate)
+	intrinsics.objc_send(nil, w.os_window, "setAcceptsMouseMovedEvents:", cast(bool)true)
 
 	s := NS.String_alloc()
 	s = s->initWithOdinString(title)
-	os_window->setTitle(s)
+	w.os_window->setTitle(s)
 	s->release()
 
 	attributes := [?]NSOpenGLPixelFormatAttribute{
@@ -219,33 +220,26 @@ create_window :: proc(title: string, width, height: f32) -> ^Window {
 	assert(pixFmt != nil, "Failed to init NSOpenGLPixelFormat")
 
 	// Then init it
-	glView := intrinsics.objc_send(
+	w.glView = intrinsics.objc_send(
 		^CustomOpenGLView,
 		intrinsics.objc_send(^CustomOpenGLView, cast(^NS.Object)cast(uintptr)GlViewClass, "alloc"),
 		"initWithFrame:pixelFormat:",
 		NS.Rect{{0,0},{0,0}},
 		pixFmt,
 	)
-	assert(glView != nil, "Failed to init OpenGLView")
+	assert(w.glView != nil, "Failed to init OpenGLView")
+	view2window[w.glView] = w
 
 	// intrinsics.objc_send(nil, glView, "setNeedsDisplay:", cast(bool)true)
-	os_window->setContentView(auto_cast glView)
-	os_window->setOpaque(false)
+	w.os_window->setContentView(auto_cast w.glView)
+	w.os_window->setOpaque(false)
 	// os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
 	// os_window->setTitlebarAppearsTransparent(true)
 
-	os_window->makeKeyAndOrderFront(nil)
+	w.os_window->makeKeyAndOrderFront(nil)
 
-	glContext := intrinsics.objc_send(^NS.Object, glView, "openGLContext")
-
-	view2window[glView] = Window{
-		os_window=os_window,
-		glView=glView,
-		glContext=glContext,
-		size=[2]f32{width, height}
-	}
-
-	return &view2window[glView]
+	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
+	w.size = [2]f32{width, height}
 }
 
 run :: proc() {

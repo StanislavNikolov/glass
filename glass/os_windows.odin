@@ -20,7 +20,7 @@ import gl "vendor:OpenGL"
 
 @private handle2win: map[win.HWND]^Window
 
-@private _create_window :: proc ($title: string, w: ^Window, width, height: f32) {
+@private _create_window :: proc (w: ^Window, $title: string, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
