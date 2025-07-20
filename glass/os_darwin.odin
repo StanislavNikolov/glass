@@ -28,17 +28,6 @@ delegate: ^NS.WindowDelegate
 GlViewClass: NS.Class
 view2window: map[^intrinsics.objc_object]^Window
 
-// TODO
-NSOpenGLPixelFormatAttribute :: enum i32 {
-	End = 0,
-    DoubleBuffer = 5,
-    DepthSize = 12,
-    OpenGLProfile = 99,
-    ProfileVersionLegacy = 0x1000,
-	ProfileVersion3_2Core = 0x3200,  // Add this
-    ProfileVersion4_1Core = 0x4100   // Add this
-}
-
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
 	curr_window = view2window[self]
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
@@ -70,6 +59,14 @@ macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
 
 macos_cb_close :: proc(notif: ^NS.Notification) {
 	context = runtime.default_context()
+	notif_window := notif->object()
+	for view, &window in view2window {
+		if window.os_window != notif_window { continue }
+		// TODO call user's on_close
+		// Delete window
+		// If windows == 0 -> stop the main loop
+		break
+	}
 }
 
 prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
@@ -79,6 +76,17 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	if curr_window.setup != nil {
 		curr_window.setup()
 	}
+}
+
+macos_cb_theme :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
+// macos_cb_theme :: proc(notif: ^NS.Notification) {
+	context = runtime.default_context()
+	fmt.println("THEME")
+	// curr_window = view2window[self]
+	// update_window_size_and_position(curr_window)
+	// if curr_window.setup != nil {
+	// 	curr_window.setup()
+	// }
 }
 
 mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
@@ -163,6 +171,8 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
+		// NS.class_addMethod(GlViewClass, NS.sel_registerName("themeChanged:"), auto_cast macos_cb_theme, "v@:@")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -205,14 +215,15 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	w.os_window->setTitle(s)
 	s->release()
 
-	attributes := [?]NSOpenGLPixelFormatAttribute{
-        .DoubleBuffer,
-        .DepthSize, cast(NSOpenGLPixelFormatAttribute)24,
-        .OpenGLProfile, .ProfileVersion4_1Core,
-        // .OpenGLProfile, .ProfileVersionLegacy,
-		// cast(NSOpenGLPixelFormatAttribute)55, // NSOpenGLPFAAlphaSize
-		// cast(NSOpenGLPixelFormatAttribute)8,   // 8 bits for alpha
-        .End
+	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
+	attributes := [?]i32{
+        5 /* DoubleBuffer */,
+        12 /* DepthSize */, 24,
+		55 /* SampleBuffers */, 1,
+		56 /* Samples */, 4,
+		59 /* Multisample */,
+        99 /*.OpenGLProfile */, 0x4100, /* 4.1 */
+		0 /* End */
     }
 
 	pixFmt := intrinsics.objc_send(^NSOpenGLPixelFormat, NSOpenGLPixelFormat, "alloc")
@@ -237,6 +248,9 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	// os_window->setTitlebarAppearsTransparent(true)
 
 	w.os_window->makeKeyAndOrderFront(nil)
+
+	// cda := intrinsics.objc_send(^NS.Object, w.os_window, "currentDrawingAppearance")
+	// fmt.println(cda)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
 	w.size = [2]f32{width, height}
