@@ -70,7 +70,7 @@ Key :: enum u8 {
 	shift = 16, // true if left_shift or right_shift
 	control = 17, // true if left_control or right_control
 	capslock = 20,
-	alt = 18, // true if left_alt or right_alt
+	alt = 18, // true if left_alt or right_alt. option on macos
 	escape = 27,
 	space = 32,
 	arrow_left = 37,
@@ -115,7 +115,7 @@ Key :: enum u8 {
 	X = 88,
 	Y = 89,
 	Z = 90,
-	windows_key = 91,
+	windows_key = 91, // command on macos
 	f1 = 112, // zoom zoom
 	f2 = 113,
 	f3 = 114,
@@ -132,6 +132,10 @@ Key :: enum u8 {
 	right_shift = 161,
 	left_control = 162,
 	right_control = 163,
+	left_alt = 164,
+	right_alt = 165,
+	left_windows_key = 166,
+	right_windows_key = 167,
 	semicolon = 186,
 	equals = 187,
 	comma = 188,

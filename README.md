@@ -10,7 +10,7 @@ scale (DPI)           | ☑️       | ❌    | ❌      | ❌
 os theme              | ☑️       | ❌    | ❌      | ❌
 transparent windows   | ❌      | ❌    | ☑️       | ❌
 mouse input           | ☑️       | ☑️     | ❌      | ❌
-keyboard buttons      | ☑️       | ❌    | ❌      | ❌
+keyboard buttons      | ☑️       | ☑️    | ❌      | ❌
 keyboard languages    | ❌      | ❌    | ❌      | ❌
 touch input           | ☑️       | ❌    | ❌      | ❌
 pen input             | ☑️       | ❌    | ❌      | ❌

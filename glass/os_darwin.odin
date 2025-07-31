@@ -116,15 +116,92 @@ macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsi
 
 macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
     context = runtime.default_context()
-	// for view, &window in view2window {
-	// 	if view != self { continue }
-	// 	e := intrinsics.objc_send(^NS.Event, window.os_window, "currentEvent")
-	// 	fmt.println(rawptr(e))
-	// 	fmt.println("Found", e->type(), e->characters()->odinString())
-	// }
-	// fmt.println("type", event->type(), event->characters()->odinString(), event->modifierFlags())
-	// keycode := event->keyCode()
-	// fmt.println("code", keycode)
+
+	for view, &window in view2window {
+		if view != self { continue }
+		curr_window = window
+	}
+
+	keycode := event->keyCode()
+	glass_key: Key
+	switch keycode { // ??!
+		case  0: glass_key = .A
+		case  1: glass_key = .S
+		case  2: glass_key = .D
+		case  3: glass_key = .F
+		case  4: glass_key = .H
+		case  5: glass_key = .G
+		case  6: glass_key = .Z
+		case  7: glass_key = .X
+		case  8: glass_key = .C
+		case  9: glass_key = .V
+		case 11: glass_key = .B
+		case 12: glass_key = .Q
+		case 13: glass_key = .W
+		case 14: glass_key = .E
+		case 15: glass_key = .R
+		case 16: glass_key = .Y
+		case 17: glass_key = .T
+		case 18: glass_key = .num1
+		case 19: glass_key = .num2
+		case 20: glass_key = .num3
+		case 21: glass_key = .num4
+		case 22: glass_key = .num6
+		case 23: glass_key = .num5
+		case 25: glass_key = .num9
+		case 26: glass_key = .num7
+		case 27: glass_key = .minus
+		case 24: glass_key = .equals
+		case 28: glass_key = .num8
+		case 29: glass_key = .num0
+		case 30: glass_key = .right_bracket
+		case 31: glass_key = .O
+		case 32: glass_key = .U
+		case 33: glass_key = .left_bracket
+		case 34: glass_key = .I
+		case 35: glass_key = .P
+		case 36: glass_key = .enter
+		case 37: glass_key = .L
+		case 38: glass_key = .J
+		case 39: glass_key = .quote
+		case 40: glass_key = .K
+		case 41: glass_key = .semicolon
+		case 42: glass_key = .back_slash
+		case 43: glass_key = .comma
+		case 47: glass_key = .dot
+		case 44: glass_key = .forward_slash
+		case 45: glass_key = .N
+		case 46: glass_key = .M
+		case 48: glass_key = .tab
+		case 49: glass_key = .space
+		case 50: glass_key = .apostrophe
+		case 51: glass_key = .backspace
+		case 53: glass_key = .escape
+		case 123: glass_key = .arrow_left
+		case 124: glass_key = .arrow_right
+		case 125: glass_key = .arrow_down
+		case 126: glass_key = .arrow_up
+	}
+
+	type := event->type()
+	
+	if type == .KeyDown { curr_window.keys[glass_key] = true }
+	if type == .KeyUp   { curr_window.keys[glass_key] = false }
+	if type == .FlagsChanged {
+		flags := transmute(uint)event->modifierFlags()
+		curr_window.keys[Key.left_control]      = (flags >> 0) & 1 != 0 || (flags >> 13) & 1 != 0 // ??!
+		curr_window.keys[Key.left_shift]        = (flags >> 1) & 1 != 0
+		curr_window.keys[Key.right_shift]       = (flags >> 2) & 1 != 0
+		curr_window.keys[Key.left_windows_key]  = (flags >> 3) & 1 != 0
+		curr_window.keys[Key.right_windows_key] = (flags >> 4) & 1 != 0
+		curr_window.keys[Key.left_alt]          = (flags >> 5) & 1 != 0
+		curr_window.keys[Key.right_alt]         = (flags >> 6) & 1 != 0
+
+		curr_window.keys[Key.control]     = curr_window.keys[Key.left_control]     || curr_window.keys[Key.right_control]
+		curr_window.keys[Key.shift]       = curr_window.keys[Key.left_shift]       || curr_window.keys[Key.right_shift]
+		curr_window.keys[Key.windows_key] = curr_window.keys[Key.left_windows_key] || curr_window.keys[Key.right_windows_key]
+		curr_window.keys[Key.alt]         = curr_window.keys[Key.left_alt]         || curr_window.keys[Key.right_alt]
+	}
 }
 
 import "core:fmt"
@@ -162,6 +239,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyDown:"), auto_cast macos_cb_key, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("flagsChanged:"), auto_cast macos_cb_key, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyUp:"), auto_cast macos_cb_key, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDown:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("rightMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
@@ -181,7 +259,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 				windowDidMove = macos_cb_resize_or_move,
 				windowWillClose = macos_cb_close,
 			},
-			"jouidelegeate",
+			"glassdelegate",
 			context
 		)
 
