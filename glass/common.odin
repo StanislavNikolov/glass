@@ -1,5 +1,7 @@
 package glass
 
+import "base:runtime"
+
 Theme :: enum { Light, Dark }
 
 Window :: struct {
@@ -13,7 +15,9 @@ Window :: struct {
 	focused: bool, // maybe show a "paused" screen if you are making a game
 
 	/* Inputs */
-	keys: [256]bool, // keys[.A] to get if 'A' is pressed
+	key_down: [256]bool, // keys[.A] to get if 'A' is currently down
+	last_key_down: [256]bool, // the state of key_down on the last frame
+	key_press: [256]bool, // keys[.A] is true only for a single frame
 	pointer: ^Pointer, // Primary pointer. Always valid. Use this if you just care about the basics.
 	pointers: [dynamic]Pointer,
 	gamepads: [dynamic]Gamepad,
@@ -45,23 +49,6 @@ Pointer :: struct {
 	pressure: f32,
 	down: bool, // if false, then the pointer is hovering.
 }
-
-create_window :: proc($title: string, width, height: f32, setup, on_render: #type proc()) -> ^Window {
-	w := new(Window)
-	w.setup = setup
-	w.on_render = on_render
-	w.size = [2]f32{width, height}
-	w.scale = 1
-	append(&w.pointers, Pointer{})
-	w.pointer = &w.pointers[0]
-	_create_window(w, title, width, height)
-	return w
-}
-
-// Whenever on_render is called, this variable is set to the window you are
-// rendering on (current opengl context). This is useful if multiple windows
-// share the same render proc.
-curr_window: ^Window
 
 Key :: enum u8 {
 	backspace = 8,
@@ -147,4 +134,32 @@ Key :: enum u8 {
 	right_bracket = 221,
 	back_slash = 220,
 	quote = 222,
+}
+
+// Whenever on_render is called, this variable is set to the window you are
+// rendering on (current opengl context). This is useful if multiple windows
+// share the same render proc.
+curr_window: ^Window
+
+create_window :: proc($title: string, width, height: f32, setup, on_render: #type proc()) -> ^Window {
+	w := new(Window)
+	w.setup = setup
+	w.on_render = on_render
+	w.size = [2]f32{width, height}
+	w.scale = 1
+	append(&w.pointers, Pointer{})
+	w.pointer = &w.pointers[0]
+	_create_window(w, title, width, height)
+	return w
+}
+
+@private render :: proc "c" () {
+	for i in 0..<256 {
+		curr_window.key_press[i] = curr_window.key_down[i] && !curr_window.last_key_down[i]
+	}
+	if curr_window.on_render != nil {
+		context = runtime.default_context()
+		curr_window.on_render()
+	}
+	curr_window.last_key_down = curr_window.key_down
 }

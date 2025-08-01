@@ -31,10 +31,7 @@ view2window: map[^intrinsics.objc_object]^Window
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
 	curr_window = view2window[self]
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
-	if curr_window.on_render != nil {
-		context = runtime.default_context()
-		curr_window.on_render()
-	}
+	render()
 	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
 }
 
@@ -185,22 +182,22 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_se
 
 	type := event->type()
 	
-	if type == .KeyDown { curr_window.keys[glass_key] = true }
-	if type == .KeyUp   { curr_window.keys[glass_key] = false }
+	if type == .KeyDown { curr_window.key_down[glass_key] = true }
+	if type == .KeyUp   { curr_window.key_down[glass_key] = false }
 	if type == .FlagsChanged {
 		flags := transmute(uint)event->modifierFlags()
-		curr_window.keys[Key.left_control]      = (flags >> 0) & 1 != 0 || (flags >> 13) & 1 != 0 // ??!
-		curr_window.keys[Key.left_shift]        = (flags >> 1) & 1 != 0
-		curr_window.keys[Key.right_shift]       = (flags >> 2) & 1 != 0
-		curr_window.keys[Key.left_windows_key]  = (flags >> 3) & 1 != 0
-		curr_window.keys[Key.right_windows_key] = (flags >> 4) & 1 != 0
-		curr_window.keys[Key.left_alt]          = (flags >> 5) & 1 != 0
-		curr_window.keys[Key.right_alt]         = (flags >> 6) & 1 != 0
+		curr_window.key_down[Key.left_control]      = (flags >> 0) & 1 != 0 || (flags >> 13) & 1 != 0 // ??!
+		curr_window.key_down[Key.left_shift]        = (flags >> 1) & 1 != 0
+		curr_window.key_down[Key.right_shift]       = (flags >> 2) & 1 != 0
+		curr_window.key_down[Key.left_windows_key]  = (flags >> 3) & 1 != 0
+		curr_window.key_down[Key.right_windows_key] = (flags >> 4) & 1 != 0
+		curr_window.key_down[Key.left_alt]          = (flags >> 5) & 1 != 0
+		curr_window.key_down[Key.right_alt]         = (flags >> 6) & 1 != 0
 
-		curr_window.keys[Key.control]     = curr_window.keys[Key.left_control]     || curr_window.keys[Key.right_control]
-		curr_window.keys[Key.shift]       = curr_window.keys[Key.left_shift]       || curr_window.keys[Key.right_shift]
-		curr_window.keys[Key.windows_key] = curr_window.keys[Key.left_windows_key] || curr_window.keys[Key.right_windows_key]
-		curr_window.keys[Key.alt]         = curr_window.keys[Key.left_alt]         || curr_window.keys[Key.right_alt]
+		curr_window.key_down[Key.control]     = curr_window.key_down[Key.left_control]     || curr_window.key_down[Key.right_control]
+		curr_window.key_down[Key.shift]       = curr_window.key_down[Key.left_shift]       || curr_window.key_down[Key.right_shift]
+		curr_window.key_down[Key.windows_key] = curr_window.key_down[Key.left_windows_key] || curr_window.key_down[Key.right_windows_key]
+		curr_window.key_down[Key.alt]         = curr_window.key_down[Key.left_alt]         || curr_window.key_down[Key.right_alt]
 	}
 }
 
