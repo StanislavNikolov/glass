@@ -7,7 +7,7 @@ refresh rate sync     | ☑️       | ☑️     | ❌      | ❌
 smooth move/resize    | ☑️       | ☑️    | ❌      | ❌
 mouse position        | ☑️       | ☑️     | ❌      | ❌
 scale (DPI)           | ☑️       | ❌    | ❌      | ❌
-os theme              | ☑️       | ❌    | ❌      | ❌
+os theme              | ☑️       | ☑️    | ❌      | ❌
 transparent windows   | ❌      | ❌    | ☑️       | ❌
 mouse input           | ☑️       | ☑️     | ❌      | ❌
 keyboard buttons      | ☑️       | ☑️    | ❌      | ❌

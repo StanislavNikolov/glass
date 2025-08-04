@@ -85,14 +85,11 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 }
 
 macos_cb_theme :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
-// macos_cb_theme :: proc(notif: ^NS.Notification) {
-	context = runtime.default_context()
-	fmt.println("THEME")
-	// curr_window = view2window[self]
-	// update_window_size_and_position(curr_window)
-	// if curr_window.setup != nil {
-	// 	curr_window.setup()
-	// }
+	curr_window = view2window[self]
+	appearance := intrinsics.objc_send(^NS.Object, cast(^NS.Object)self, "effectiveAppearance")
+	ns_name := intrinsics.objc_send(^NS.String, appearance, "name")
+	defer ns_name->release()
+	curr_window.theme = .Dark if strings.index(ns_name->odinString(), "Dark") >= 0 else .Light
 }
 
 mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
