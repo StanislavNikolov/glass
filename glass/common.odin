@@ -6,24 +6,23 @@ import "core:time"
 Theme :: enum { Light, Dark }
 
 Window :: struct {
-	on_render: #type proc(), // called by the OS when you are requested to render
-	setup: #type proc(), // only called once after opengl is loaded
-	on_close: #type proc(), // called when user requested window to be closed
+	setup: #type proc(),             // Called once after opengl is loaded.
+	on_render: #type proc() -> bool, // Called by the OS when you are requested to render. Return false to signal nothing was rendered.
+	on_close: #type proc() -> bool,  // Called when user requested window to be closed. Return false to deny.
 
-	size: [2]f32, // client/drawale area only, ignores the titlebar
-	scale: f32, // you should render at this scale. 1.25 means "draw everything 1.25 times bigger"
-	theme: Theme, // change your colorscheme to match the os
-	focused: bool, // maybe show a "paused" screen if you are making a game
+	size: [2]f32,  // client/drawable area only, ignores the titlebar
+	scale: f32,    // Render at this scale. 1.25 means "draw everything 1.25 times bigger"
+	theme: Theme,  // OS theme - light or dark.
+	focused: bool, // false if window is in the backgrond.
 
 	/* Inputs */
-	key_down: [256]bool, // keys[.A] to get if 'A' is currently down
-	last_key_down: [256]bool, // the state of key_down on the last frame
-	key_press: [256]bool, // keys[.A] is true only for a single frame
-	pointer: ^Pointer, // Primary pointer. Always valid. Use this if you just care about the basics.
-	pointers: [dynamic]Pointer,
+	key_down: [256]bool,        // keys[.A] to get if 'A' is currently down
+	last_key_down: [256]bool,   // Copy of last frame's key_down.
+	key_press: [256]bool,       // keys[.A] is true only for a single frame.
+	pointer: ^Pointer,          // Primary pointer. Always valid. Use this if you just care about the basics.
+	pointers: [dynamic]Pointer, // All pointers - mice, fingers, pens.
 	gamepads: [dynamic]Gamepad,
 
-	/* Rarely needed edge-case stuff */
 	position: [2]f32,
 	outer_position: [2]f32,
 	outer_size: [2]f32,
@@ -145,7 +144,12 @@ Key :: enum u8 {
 // share the same render proc.
 curr_window: ^Window
 
-create_window :: proc($title: string, width, height: f32, setup, on_render: #type proc()) -> ^Window {
+create_window :: proc(
+	$title: string,
+	width, height: f32,
+	setup: #type proc(),
+	on_render: #type proc() -> bool,
+) -> ^Window {
 	w := new(Window)
 	w.setup = setup
 	w.on_render = on_render
@@ -157,7 +161,7 @@ create_window :: proc($title: string, width, height: f32, setup, on_render: #typ
 	return w
 }
 
-@private render :: proc "c" () {
+@private render :: proc "c" () -> (rendered: bool) {
 	for i in 0..<256 {
 		curr_window.key_press[i] = curr_window.key_down[i] && !curr_window.last_key_down[i]
 	}
@@ -166,9 +170,10 @@ create_window :: proc($title: string, width, height: f32, setup, on_render: #typ
 	curr_window.dt = f32(time.diff(curr_window.last_render, call_time)) / f32(time.Second)
 	if curr_window.on_render != nil {
 		context = runtime.default_context()
-		curr_window.on_render()
+		rendered = curr_window.on_render()
 	}
 	curr_window.last_key_down = curr_window.key_down
 	curr_window.last_render = call_time
 	for &p in curr_window.pointers { p.dpos = 0 }
+	return rendered
 }

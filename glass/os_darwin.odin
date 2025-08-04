@@ -40,8 +40,9 @@ view2window: map[^intrinsics.objc_object]^Window
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
 	curr_window = view2window[self]
     intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
-	render()
-	intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
+	if (render()) {
+		intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
+	}
 }
 
 update_window_size_and_position :: proc "contextless" (w: ^Window) {
@@ -207,7 +208,6 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_se
 	}
 }
 
-import "core:fmt"
 macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthis: rawptr, event: ^NS.Event) {
 	for view, &window in view2window {
 		if view != self { continue }
@@ -331,9 +331,6 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	// os_window->setTitlebarAppearsTransparent(true)
 
 	w.os_window->makeKeyAndOrderFront(nil)
-
-	// cda := intrinsics.objc_send(^NS.Object, w.os_window, "currentDrawingAppearance")
-	// fmt.println(cda)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
 	w.size = [2]f32{width, height}

@@ -33,7 +33,7 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
  * size, keyboard and mouse state will be updated before calling your
  * render.
 */
-render :: proc() {
+render :: proc() -> bool {
 	// fmt.println(window.size)
 	if window.theme == .Light {
 		gl.ClearColor(0.95, 0.95, 0.95, 1.0)
@@ -74,6 +74,7 @@ render :: proc() {
 	}
 
 	// glass.set_cursor(window.position + window.size / 2)
+	return true
 }
 
 /* Called once when the opengl context is aquired. Compile your shaders */
