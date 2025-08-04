@@ -1,6 +1,7 @@
 package glass
 
 import "base:runtime"
+import "core:time"
 
 Theme :: enum { Light, Dark }
 
@@ -27,6 +28,8 @@ Window :: struct {
 	outer_position: [2]f32,
 	outer_size: [2]f32,
 	titlebar: [2]f32, // The size of the titlebar
+	last_render: time.Time,
+	dt: f32, // Time (in seconds) since last render() call
 
 	using w: _Window, // OS-specific stuff
 }
@@ -43,6 +46,7 @@ Pointer :: struct {
 	type: enum { Mouse, Touchpad, Touchscreen, Pen, /* Eyegaze, NeuralInterface, Injectoplactor */ },
 	id: u32, // os-specific unique identifier
 	pos: [2]f32,
+	dpos: [2]f32, // position change since last render
 	buttons: [5]bool,
 	wheel: [2]f32, // wheel delta in pixels
 	tilt: [2]f32,
@@ -157,9 +161,14 @@ create_window :: proc($title: string, width, height: f32, setup, on_render: #typ
 	for i in 0..<256 {
 		curr_window.key_press[i] = curr_window.key_down[i] && !curr_window.last_key_down[i]
 	}
+
+	call_time := time.now()
+	curr_window.dt = f32(time.diff(curr_window.last_render, call_time)) / f32(time.Second)
 	if curr_window.on_render != nil {
 		context = runtime.default_context()
 		curr_window.on_render()
 	}
 	curr_window.last_key_down = curr_window.key_down
+	curr_window.last_render = call_time
+	for &p in curr_window.pointers { p.dpos = 0 }
 }

@@ -10,6 +10,15 @@ import NS "core:sys/darwin/Foundation"
 import CV "vendor:darwin/CoreVideo"
 import gl "vendor:OpenGL"
 
+foreign import CG "system:CoreGraphics.framework"
+@(link_prefix="CG")
+foreign CG {
+	DisplayHideCursor :: proc(unused: u32) ---
+	DisplayShowCursor :: proc(unused: u32) ---
+	WarpMouseCursorPosition :: proc(point: [2]f64) ---
+	AssociateMouseAndMouseCursorPosition :: proc(connected: bool) ---
+}
+
 @(objc_class="NSOpenGLPixelFormat")
 NSOpenGLPixelFormat :: struct {using _: NS.Object }
 
@@ -208,7 +217,9 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_
 		curr_window = window
 	}
 	pos := event->locationInWindow()
+	last := curr_window.pointer.pos
 	curr_window.pointer.pos = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
+	curr_window.pointer.dpos = [2]f32{f32(event->deltaX()), f32(event->deltaY())}
 
 	type := event->type()
 	if type == .LeftMouseDown  { curr_window.pointer.buttons[0] = true }
@@ -342,3 +353,16 @@ set_title :: proc (w: ^Window, title: string) {
 	w.os_window->setTitle(s)
 	s->release()
 }
+
+hide_cursor :: proc() {
+	DisplayHideCursor(0)
+	AssociateMouseAndMouseCursorPosition(false)
+}
+show_cursor :: proc() {
+	DisplayShowCursor(0)
+	AssociateMouseAndMouseCursorPosition(true)
+}
+set_cursor :: proc "contextless" (pos: [2]f32) {
+	WarpMouseCursorPosition([2]f64{f64(pos.x), f64(pos.y)})
+}
+
