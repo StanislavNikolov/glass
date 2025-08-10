@@ -1,5 +1,7 @@
 package glass
 
+import "core:fmt"
+
 import win "core:sys/windows"
 import "base:runtime"
 import gl "vendor:OpenGL"
@@ -20,6 +22,8 @@ import gl "vendor:OpenGL"
 
 @private handle2win: map[win.HWND]^Window
 
+@private window_class: win.ATOM = 0
+
 @private _create_window :: proc ($title: string, w: ^Window, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
@@ -28,16 +32,16 @@ import gl "vendor:OpenGL"
 	assert(instance != nil, "Failed to fetch current instance")
 	class_name := win.L("window")
 
-	cls := win.WNDCLASSW {
-		lpfnWndProc = win_proc,
-		lpszClassName = class_name,
-		hInstance = instance,
-		hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
+	if window_class == 0 {
+		cls := win.WNDCLASSW {
+			lpfnWndProc = win_proc,
+			lpszClassName = class_name,
+			hInstance = instance,
+			hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
+		}
+		window_class = win.RegisterClassW(&cls)
+		assert(window_class != 0, "Class creation failed")
 	}
-
-	class := win.RegisterClassW(&cls)
-
-	assert(class != 0, "Class creation failed")
 
 	// HACK: Some events are sent before window creation is finished. That's
 	// why curr_window is set before calling win.CreateWindow
@@ -57,6 +61,8 @@ import gl "vendor:OpenGL"
 	update_window_size(w)
 	dpi := win.GetDpiForWindow(w.os_handle)
 	w.scale = f32(dpi)/96
+	w.theme = get_current_theme()
+	set_titlebar_theme(w, w.theme)
 
 	pfd := win.PIXELFORMATDESCRIPTOR {
 		nSize = size_of(win.PIXELFORMATDESCRIPTOR),
@@ -78,9 +84,10 @@ import gl "vendor:OpenGL"
 	win.wglMakeCurrent(w.device_context, w.gl_context)
 	gl.load_up_to(4, 1, win.gl_set_proc_address)
 
-	w.theme = get_current_theme()
-	set_titlebar_theme(w, w.theme)
-	w.setup()
+	if w.setup != nil {
+		curr_window = w
+		w.setup()
+	}
 }
 
 @private
@@ -337,7 +344,6 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		return win.DefWindowProcW(hwnd, msg, wparam, lparam)
 	}
 }
-import "core:fmt"
 
 get_current_theme :: proc() -> Theme {
     value, size: u32 = 0, size_of(u32)

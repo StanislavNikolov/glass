@@ -46,10 +46,17 @@ Pointer :: struct {
 	down: bool, // if false, then the pointer is hovering.
 }
 
-create_window :: proc($title: string, width, height: f32, setup, on_render: #type proc()) -> ^Window {
+create_window :: proc(
+	$title: string,
+	width, height: f32,
+	setup: #type proc() = nil,
+	on_render: #type proc() = nil,
+	on_close: #type proc() = nil
+) -> ^Window {
 	w := new(Window)
 	w.setup = setup
 	w.on_render = on_render
+	w.on_close = on_close
 	w.size = [2]f32{width, height}
 	w.scale = 1
 	append(&w.pointers, Pointer{})
