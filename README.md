@@ -4,13 +4,13 @@ create_window()       | ☑️       | ☑️     | ☑️       | ❌
 close_window()        | ☑️       | ❌    | ❌      | ❌
 opengl context        | ☑️       | ☑️     | ☑️       | ❌
 refresh rate sync     | ☑️       | ☑️     | ❌      | ❌
-smooth move/resize    | ☑️       | ❌    | ❌      | ❌
+smooth move/resize    | ☑️       | ☑️    | ❌      | ❌
 mouse position        | ☑️       | ☑️     | ❌      | ❌
 scale (DPI)           | ☑️       | ❌    | ❌      | ❌
-os theme              | ☑️       | ❌    | ❌      | ❌
+os theme              | ☑️       | ☑️    | ❌      | ❌
 transparent windows   | ❌      | ❌    | ☑️       | ❌
 mouse input           | ☑️       | ☑️     | ❌      | ❌
-keyboard buttons      | ☑️       | ❌    | ❌      | ❌
+keyboard buttons      | ☑️       | ☑️    | ❌      | ❌
 keyboard languages    | ❌      | ❌    | ❌      | ❌
 touch input           | ☑️       | ❌    | ❌      | ❌
 pen input             | ☑️       | ❌    | ❌      | ❌
@@ -18,7 +18,7 @@ gamepad input         | ❌      | ❌    | ❌      | ❌
 window position       | ☑️       | ☑️     | 💀      | ❌
 set_title()           | ☑️       | ☑️     | ❌      | ❌
 set_icon()            | ❌      | ❌    | ❌      | ❌
-hide/show/set_cursor()| ☑️       | ❌    | ❌      | ❌
+hide/show/set_cursor()| ☑️       | ☑️    | ❌      | ❌
 set_min_size()        | ❌      | ❌    | ❌      | ❌
 set_size()            | ☑️       | ❌    | ❌      | ❌
 set_posisition()      | ☑️       | ❌    | 💀      | ❌

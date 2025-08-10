@@ -22,9 +22,9 @@ import gl "vendor:OpenGL"
 
 @private handle2win: map[win.HWND]^Window
 
-@private window_class: win.ATOM = 0
+@private window_class: win.ATOM
 
-@private _create_window :: proc ($title: string, w: ^Window, width, height: f32) {
+@private _create_window :: proc (w: ^Window, $title: string, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
@@ -88,17 +88,6 @@ import gl "vendor:OpenGL"
 		curr_window = w
 		w.setup()
 	}
-}
-
-@private
-render :: proc(w: ^Window) {
-	curr_window = w
-	win.wglMakeCurrent(w.device_context, w.gl_context)
-	gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
-	if w.on_render != nil {
-		w.on_render()
-	}
-	for &p in w.pointers { p.wheel = 0 }
 }
 
 @private
@@ -218,11 +207,11 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		w := handle2win[hwnd] or_else curr_window
 
 		down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
-		w.keys[Key(wparam)] = down
+		w.key_down[Key(wparam)] = down
 		if wparam == win.VK_SHIFT {
 			// Use MapVirutalKey to detect if left or right shift
 			mapped := win.MapVirtualKeyW(u32((lparam & 0x00ff0000) >> 16), win.MAPVK_VSC_TO_VK_EX)
-			w.keys[Key(auto_cast mapped)] = down
+			w.key_down[Key(auto_cast mapped)] = down
 		}
 
 		return 0
@@ -233,7 +222,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	case win.WM_KILLFOCUS:
 		w := handle2win[hwnd] or_else curr_window
 		w.focused = false
-		for &k in w.keys { k = false }
+		for &k in w.key_down { k = false }
 		return 0
 	case win.WM_SETTINGCHANGE:
 		if lparam == 0 { return 0 }
@@ -298,10 +287,12 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		p.buttons[0] = ((wparam >> 16) & 0x10) != 0
 		p.buttons[1] = ((wparam >> 16) & 0x20) != 0
 		p.buttons[2] = ((wparam >> 16) & 0x40) != 0
+		old_pos := p.pos
 		p.pos = [2]f32{
 			f32(win.GET_X_LPARAM(lparam)) - w.position.x,
 			f32(win.GET_Y_LPARAM(lparam)) - w.position.y - w.titlebar.y,
 		}
+		p.dpos = p.pos - old_pos
 		return 0
 	case win.WM_POINTERLEAVE:
 		w := handle2win[hwnd] or_else curr_window
@@ -418,9 +409,18 @@ run :: proc() {
 		// 	fmt.println("event dispatching took", time.since(begin))
 		// }
 
-		for _, w in handle2win { render(w) }
+		for _, w in handle2win {
+			curr_window = w
+			win.wglMakeCurrent(w.device_context, w.gl_context)
+			gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
+			rendered := render()
+			if rendered {
+				win.SwapBuffers(w.device_context)
+			}
+		}
+
 		win.DwmFlush()
-		for _, w in handle2win { win.SwapBuffers(w.device_context) }
+		// for _, w in handle2win { win.SwapBuffers(w.device_context) }
 	}
 }
 

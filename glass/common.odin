@@ -1,28 +1,34 @@
 package glass
 
+import "base:runtime"
+import "core:time"
+
 Theme :: enum { Light, Dark }
 
 Window :: struct {
-	on_render: #type proc(), // called by the OS when you are requested to render
-	setup: #type proc(), // only called once after opengl is loaded
-	on_close: #type proc(), // called when user requested window to be closed
+	setup: #type proc(),             // Called once after opengl is loaded.
+	on_render: #type proc() -> bool, // Called by the OS when you are requested to render. Return false to signal nothing was rendered.
+	on_close: #type proc() -> bool,  // Called when user requested window to be closed. Return false to deny.
 
-	size: [2]f32, // client/drawale area only, ignores the titlebar
-	scale: f32, // you should render at this scale. 1.25 means "draw everything 1.25 times bigger"
-	theme: Theme, // change your colorscheme to match the os
-	focused: bool, // maybe show a "paused" screen if you are making a game
+	size: [2]f32,  // client/drawable area only, ignores the titlebar
+	scale: f32,    // Render at this scale. 1.25 means "draw everything 1.25 times bigger"
+	theme: Theme,  // OS theme - light or dark.
+	focused: bool, // false if window is in the backgrond.
 
 	/* Inputs */
-	keys: [256]bool, // keys[.A] to get if 'A' is pressed
-	pointer: ^Pointer, // Primary pointer. Always valid. Use this if you just care about the basics.
-	pointers: [dynamic]Pointer,
+	key_down: [256]bool,        // keys[.A] to get if 'A' is currently down
+	last_key_down: [256]bool,   // Copy of last frame's key_down.
+	key_press: [256]bool,       // keys[.A] is true only for a single frame.
+	pointer: ^Pointer,          // Primary pointer. Always valid. Use this if you just care about the basics.
+	pointers: [dynamic]Pointer, // All pointers - mice, fingers, pens.
 	gamepads: [dynamic]Gamepad,
 
-	/* Rarely needed edge-case stuff */
 	position: [2]f32,
 	outer_position: [2]f32,
 	outer_size: [2]f32,
 	titlebar: [2]f32, // The size of the titlebar
+	last_render: time.Time,
+	dt: f32, // Time (in seconds) since last render() call
 
 	using w: _Window, // OS-specific stuff
 }
@@ -39,6 +45,7 @@ Pointer :: struct {
 	type: enum { Mouse, Touchpad, Touchscreen, Pen, /* Eyegaze, NeuralInterface, Injectoplactor */ },
 	id: u32, // os-specific unique identifier
 	pos: [2]f32,
+	dpos: [2]f32, // position change since last render
 	buttons: [5]bool,
 	wheel: [2]f32, // wheel delta in pixels
 	tilt: [2]f32,
@@ -46,30 +53,9 @@ Pointer :: struct {
 	down: bool, // if false, then the pointer is hovering.
 }
 
-create_window :: proc(
-	$title: string,
-	width, height: f32,
-	setup: #type proc() = nil,
-	on_render: #type proc() = nil,
-	on_close: #type proc() = nil
-) -> ^Window {
-	w := new(Window)
-	w.setup = setup
-	w.on_render = on_render
-	w.on_close = on_close
-	w.size = [2]f32{width, height}
-	w.scale = 1
-	append(&w.pointers, Pointer{})
-	w.pointer = &w.pointers[0]
-	_create_window(title, w, width, height)
-	return w
-}
-
 // Whenever on_render is called, this variable is set to the window you are
 // rendering on (current opengl context). This is useful if multiple windows
 // share the same render proc.
-curr_window: ^Window
-
 Key :: enum u8 {
 	backspace = 8,
 	tab = 9,
@@ -77,7 +63,7 @@ Key :: enum u8 {
 	shift = 16, // true if left_shift or right_shift
 	control = 17, // true if left_control or right_control
 	capslock = 20,
-	alt = 18, // true if left_alt or right_alt
+	alt = 18, // true if left_alt or right_alt. option on macos
 	escape = 27,
 	space = 32,
 	arrow_left = 37,
@@ -122,7 +108,7 @@ Key :: enum u8 {
 	X = 88,
 	Y = 89,
 	Z = 90,
-	windows_key = 91,
+	windows_key = 91, // command on macos
 	f1 = 112, // zoom zoom
 	f2 = 113,
 	f3 = 114,
@@ -139,6 +125,10 @@ Key :: enum u8 {
 	right_shift = 161,
 	left_control = 162,
 	right_control = 163,
+	left_alt = 164,
+	right_alt = 165,
+	left_windows_key = 166,
+	right_windows_key = 167,
 	semicolon = 186,
 	equals = 187,
 	comma = 188,
@@ -150,4 +140,46 @@ Key :: enum u8 {
 	right_bracket = 221,
 	back_slash = 220,
 	quote = 222,
+}
+
+// Whenever on_render is called, this variable is set to the window you are
+// rendering on (current opengl context). This is useful if multiple windows
+// share the same render proc.
+curr_window: ^Window
+
+create_window :: proc(
+	$title: string,
+	width, height: f32,
+	setup: #type proc(),
+	on_render: #type proc() -> bool,
+) -> ^Window {
+	w := new(Window)
+	w.setup = setup
+	w.on_render = on_render
+	w.size = [2]f32{width, height}
+	w.scale = 1
+	append(&w.pointers, Pointer{})
+	w.pointer = &w.pointers[0]
+	_create_window(w, title, width, height)
+	return w
+}
+
+@private render :: proc "c" () -> (rendered: bool) {
+	for i in 0..<256 {
+		curr_window.key_press[i] = curr_window.key_down[i] && !curr_window.last_key_down[i]
+	}
+
+	call_time := time.now()
+	curr_window.dt = f32(time.diff(curr_window.last_render, call_time)) / f32(time.Second)
+	if curr_window.on_render != nil {
+		context = runtime.default_context()
+		rendered = curr_window.on_render()
+	}
+	curr_window.last_key_down = curr_window.key_down
+	curr_window.last_render = call_time
+	for &p in curr_window.pointers {
+		p.dpos = 0
+		p.wheel = 0
+	}
+	return rendered
 }
