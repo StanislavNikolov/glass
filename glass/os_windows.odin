@@ -1,4 +1,5 @@
 package glass
+next_input_event_is_fake := false
 
 import "core:fmt"
 
@@ -41,6 +42,33 @@ import gl "vendor:OpenGL"
 		}
 		window_class = win.RegisterClassW(&cls)
 		assert(window_class != 0, "Class creation failed")
+
+		fake_window := win.CreateWindowW(class_name, win.L("fake"), 0, 0, 0, 1, 1, nil, nil, instance, nil)
+		defer assert(win.DestroyWindow(fake_window) == true)
+
+		fake_dc := win.GetDC(fake_window)
+		defer win.ReleaseDC(fake_window, fake_dc)
+
+		pfd := win.PIXELFORMATDESCRIPTOR{
+			nSize = size_of(win.PIXELFORMATDESCRIPTOR),
+			nVersion = 1,
+			dwFlags = win.PFD_DRAW_TO_WINDOW | win.PFD_SUPPORT_OPENGL | win.PFD_DOUBLEBUFFER,
+			iPixelType = win.PFD_TYPE_RGBA,
+			cColorBits = 32,
+			cAlphaBits = 8,
+			cDepthBits = 24
+		}
+		pixel_format := win.ChoosePixelFormat(fake_dc, &pfd)
+		assert(win.SetPixelFormat(fake_dc, pixel_format, &pfd) == true, "Failed to set the pixel format")
+
+		fake_gl := win.wglCreateContext(fake_dc)
+		defer assert(win.wglDeleteContext(fake_gl) == true)
+
+		assert(win.wglMakeCurrent(fake_dc, fake_gl) == true)
+		defer assert(win.wglMakeCurrent(fake_dc, nil) == true)
+
+		win.gl_set_proc_address(&win.wglChoosePixelFormatARB, "wglChoosePixelFormatARB")
+		win.gl_set_proc_address(&win.wglCreateContextAttribsARB, "wglCreateContextAttribsARB")
 	}
 
 	// HACK: Some events are sent before window creation is finished. That's
@@ -52,8 +80,9 @@ import gl "vendor:OpenGL"
 		win.CW_USEDEFAULT, win.CW_USEDEFAULT, i32(width), i32(height),
 		nil, nil, instance, nil
 	)
-	handle2win[w.os_handle] = w
 	assert(w.os_handle != nil, "Window creation Failed")
+	w.device_context = win.GetDC(w.os_handle)
+	handle2win[w.os_handle] = w
 
 	// HACK: during creation WM_WINDOWNPROCCHANGED is called, but GetWindowRect
 	// does not return proper values. So we call it manually once after window
@@ -64,28 +93,43 @@ import gl "vendor:OpenGL"
 	w.theme = get_current_theme()
 	set_titlebar_theme(w, w.theme)
 
-	pfd := win.PIXELFORMATDESCRIPTOR {
-		nSize = size_of(win.PIXELFORMATDESCRIPTOR),
-		nVersion = 1,
-		iPixelType = win.PFD_TYPE_RGBA,
-		dwFlags = win.PFD_DRAW_TO_WINDOW | win.PFD_SUPPORT_OPENGL | win.PFD_DOUBLEBUFFER,
-		cColorBits = 32,
-		cAlphaBits = 8,
-		iLayerType = win.PFD_MAIN_PLANE,
-		cDepthBits = 24,
-		cStencilBits = 8,
+	attribs := [?]i32{
+		win.WGL_DRAW_TO_WINDOW_ARB, 1,
+		win.WGL_SUPPORT_OPENGL_ARB, 1,
+		win.WGL_DOUBLE_BUFFER_ARB, 1,
+		win.WGL_PIXEL_TYPE_ARB, win.WGL_TYPE_RGBA_ARB,
+		win.WGL_COLOR_BITS_ARB, 32,
+		win.WGL_DEPTH_BITS_ARB, 24,
+		win.WGL_STENCIL_BITS_ARB, 8,
+		//win.WGL_SAMPLES_ARB, 8,
+		0, // End
 	}
-	w.device_context = win.GetDC(w.os_handle)
-	pixel_format := win.ChoosePixelFormat(w.device_context, &pfd)
+
+	pixel_format: i32
+	num_formats: win.DWORD
+
+	ok := win.wglChoosePixelFormatARB(w.device_context, &attribs[0], nil, 1, &pixel_format, &num_formats)
+	fmt.println(pixel_format, num_formats, ok)
+
 	assert(pixel_format != 0, "Failed to find a suitable pixel format")
+	pfd: win.PIXELFORMATDESCRIPTOR
+
 	assert(win.SetPixelFormat(w.device_context, pixel_format, &pfd) == true, "Failed to set the pixel format")
 
-	w.gl_context = win.wglCreateContext(w.device_context)
+	context_attribs : []i32 = {
+        win.WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
+        win.WGL_CONTEXT_MINOR_VERSION_ARB, 1,
+        win.WGL_CONTEXT_PROFILE_MASK_ARB, win.WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+        win.WGL_CONTEXT_FLAGS_ARB, win.WGL_CONTEXT_DEBUG_BIT_ARB,
+        0
+    }
+	w.gl_context = win.wglCreateContextAttribsARB(w.device_context, nil, &context_attribs[0])
 	win.wglMakeCurrent(w.device_context, w.gl_context)
 	gl.load_up_to(4, 1, win.gl_set_proc_address)
 
+	fmt.println(gl.GetString(gl.VERSION))
+
 	if w.setup != nil {
-		curr_window = w
 		w.setup()
 	}
 }
@@ -115,6 +159,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	   this is not the window manager's job. Every application takes care of
 	   itself!
 	   */
+
 	case win.WM_SYSCOMMAND:
 		w := handle2win[hwnd] or_else curr_window
 		if wparam&0xFFF0 == win.SC_SIZE {
@@ -292,7 +337,15 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 			f32(win.GET_X_LPARAM(lparam)) - w.position.x,
 			f32(win.GET_Y_LPARAM(lparam)) - w.position.y - w.titlebar.y,
 		}
-		p.dpos = p.pos - old_pos
+		if next_input_event_is_fake {
+			next_input_event_is_fake = false
+		} else {
+			p.dpos = p.pos - old_pos
+			if w.cursor_mode == .Captured {
+				next_input_event_is_fake = true
+				set_cursor(w.position + w.size / 2)
+			}
+		}
 		return 0
 	case win.WM_POINTERLEAVE:
 		w := handle2win[hwnd] or_else curr_window
@@ -392,22 +445,18 @@ get_current_theme :: proc() -> Theme {
 	w.position = [2]f32{f32(vrect.left), f32(vrect.top)}
 	w.outer_position = [2]f32{f32(wrect.left), f32(wrect.top)}
 	w.outer_size = [2]f32{f32(wrect.right-wrect.left), f32(wrect.bottom-wrect.top)}
+	//win.ClipCursor(&wrect)
+	//win.ShowCursor(false)
 }
 
 run :: proc() {
 	for {
 		msg: win.MSG
-		// ret := win.GetMessageW(&msg, nil, 0, 0)
-		// win.DispatchMessageW(&msg)
-		// begin := time.now()
 		for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
             if msg.message == win.WM_QUIT { return }
             win.DispatchMessageW(&msg)
         }
 		if len(handle2win) == 0 { break }
-		// if time.since(begin) > time.Millisecond {
-		// 	fmt.println("event dispatching took", time.since(begin))
-		// }
 
 		for _, w in handle2win {
 			curr_window = w
@@ -429,7 +478,8 @@ set_position :: proc(w: ^Window, pos: [2]f32) {
 }
 
 set_size :: proc(w: ^Window, size: [2]f32) {
-	win.SetWindowPos(w.os_handle, nil, 0, 0, i32(size.x), i32(size.y), win.SWP_NOMOVE | win.SWP_NOZORDER)
+	off := w.outer_size - w.size
+	win.SetWindowPos(w.os_handle, nil, 0, 0, i32(size.x + off.x), i32(size.y + off.y), win.SWP_NOMOVE | win.SWP_NOZORDER)
 }
 
 set_title :: proc(w: ^Window, title: string) {
@@ -442,3 +492,4 @@ hide_cursor :: proc() { win.ShowCursor(false) }
 show_cursor :: proc() { win.ShowCursor(true) }
 set_cursor :: proc(pos: [2]f32) { win.SetCursorPos(i32(pos.x), i32(pos.y)) }
 close_window :: proc(w: ^Window) { win.DestroyWindow(w.os_handle) }
+

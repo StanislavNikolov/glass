@@ -5,6 +5,8 @@ import "core:time"
 
 Theme :: enum { Light, Dark }
 
+CursorMode :: enum { Default, Hidden, Captured }
+
 Window :: struct {
 	setup: #type proc(),             // Called once after opengl is loaded.
 	on_render: #type proc() -> bool, // Called by the OS when you are requested to render. Return false to signal nothing was rendered.
@@ -22,6 +24,7 @@ Window :: struct {
 	pointer: ^Pointer,          // Primary pointer. Always valid. Use this if you just care about the basics.
 	pointers: [dynamic]Pointer, // All pointers - mice, fingers, pens.
 	gamepads: [dynamic]Gamepad,
+	cursor_mode: CursorMode,
 
 	position: [2]f32,
 	outer_position: [2]f32,
@@ -162,6 +165,17 @@ create_window :: proc(
 	w.pointer = &w.pointers[0]
 	_create_window(w, title, width, height)
 	return w
+}
+
+set_cursor_mode :: proc (w: ^Window, mode: CursorMode) {
+	if w.cursor_mode == mode { return }
+	if w.cursor_mode == .Default {
+		hide_cursor()
+	}
+	if w.cursor_mode == .Hidden || w.cursor_mode == .Captured {
+		show_cursor()
+	}
+	w.cursor_mode = mode
 }
 
 @private render :: proc "c" () -> (rendered: bool) {
