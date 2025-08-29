@@ -1,7 +1,5 @@
 package glass
 
-import "core:os"
-
 import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
@@ -46,13 +44,42 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 }
 
 update_window_size_and_position :: proc "contextless" (w: ^Window) {
+	context = runtime.default_context()
+	screen := intrinsics.objc_send(^NS.Screen, w.os_window, "screen")
+	sframe := screen->frame()
+
+	w.scale = f32(screen->backingScaleFactor())
+
+	/*
+	* There are multiple ways to ask the OS about sizes, returning different values:
+	* 1) NSWindow's frame
+	* 2) OpenGL's viewport (set automatically by Apple's OpenGLView)
+	* 3) CGDisplayCopyAllDisplayModes and friends
+	*
+	* NSWindow's frame multiplied by its backingScaleFactor equals the number of
+	* pixels that you are expected to render (opengl viewport). This image is
+	* then scaled once more by the compositor (window server) before being
+	* shown on physical pixels. This is done to make developer's life easier,
+	* because the backingScaleFactor is an integer (1x, 2x, 3x...), at the cost
+	* of imperfect rendering.
+	*
+	* Contrast with Microsoft's decision to directly expose the user's
+	* requested scaling, which can be 1x, 2x, 1.5x, 1.25x, or any other random
+	* fraction. This means you have to test your app at more scales, but allows
+	* you to be pixel perfect.
+	*/
+
 	// The window frame includes the titlebar, the view frame does not.
 	winframe := w.os_window->frame()
 	viewframe := intrinsics.objc_send(NS.Rect, w.glView, "frame")
-	w.position.x = f32(winframe.origin.x)
-	w.position.y = f32(winframe.origin.y)
-	w.size.x = f32(viewframe.size.width)
-	w.size.y = f32(viewframe.size.height)
+	w.position.x = f32(winframe.origin.x) * w.scale
+	w.position.y = f32(sframe.height - winframe.origin.y - viewframe.size.height) * w.scale
+	w.size.x = f32(viewframe.size.width) * w.scale
+	w.size.y = f32(viewframe.size.height) * w.scale
+	w.outer_size.x = f32(winframe.size.width) * w.scale
+	w.outer_size.y = f32(winframe.size.height) * w.scale
+	w.titlebar.x = w.outer_size.x
+	w.titlebar.y = w.outer_size.y - w.size.y
 }
 
 macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
@@ -289,9 +316,9 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		(screen_size.width - NS.Float(width))/2,
 		(screen_size.height - NS.Float(height))/2
 	}
-	intrinsics.objc_send(nil, w.os_window, "setFrameOrigin:", center)
+	w.os_window->setFrameOrigin(center)
 	w.os_window->setDelegate(delegate)
-	intrinsics.objc_send(nil, w.os_window, "setAcceptsMouseMovedEvents:", cast(bool)true)
+	w.os_window->setAcceptsMouseMovedEvents(true)
 
 	s := NS.String_alloc()
 	s = s->initWithOdinString(title)
@@ -341,7 +368,25 @@ run :: proc() {
 	app->run()
 }
 
-set_title :: proc (w: ^Window, title: string) {
+set_position :: proc(w: ^Window, pos: [2]f32) {
+	origin := NS.Rect{
+		x = NS.Float(pos.x),
+		y = NS.Float(pos.y),
+	}
+	w.os_window->setFrameOrigin(origin)
+}
+
+set_size :: proc(w: ^Window, size: [2]f32) {
+	frame := NS.Rect{
+		x = NS.Float(w.position.x),
+		y = NS.Float(w.position.y),
+		width = NS.Float(size.x / w.scale),
+		height = NS.Float((size.y + w.titlebar.y) / w.scale),
+	}
+	w.os_window->setFrame(frame, false)
+}
+
+set_title :: proc(w: ^Window, title: string) {
 	s := NS.String_alloc()
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
