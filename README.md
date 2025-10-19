@@ -1,27 +1,27 @@
 Feature               | Windows | MacOS | Wayland | X11 
 ----------------------|---------|-------|---------|-------------
-create_window()       | ☑️       | ☑️     | ☑️       | ❌
-close_window()        | ☑️       | ❌    | ❌      | ❌
-opengl context        | ☑️       | ☑️     | ☑️       | ❌
-refresh rate sync     | ☑️       | ☑️     | ❌      | ❌
-smooth move/resize    | ☑️       | ☑️    | ❌      | ❌
-mouse position        | ☑️       | ☑️     | ❌      | ❌
-scale (DPI)           | ☑️       | ❌    | ❌      | ❌
-os theme              | ☑️       | ☑️    | ❌      | ❌
-transparent windows   | ❌      | ❌    | ☑️       | ❌
-mouse input           | ☑️       | ☑️     | ❌      | ❌
-keyboard buttons      | ☑️       | ☑️    | ❌      | ❌
+create_window()       | ☑️      | ☑️    | ☑️      | ❌
+close_window()        | ☑️      | ❌    | ❌      | ❌
+opengl context        | ☑️      | ☑️    | ☑️      | ❌
+refresh rate sync     | ☑️      | ☑️    | ❌      | ❌
+smooth move/resize    | ☑️      | ☑️    | ❌      | ❌
+mouse position        | ☑️      | ☑️    | ❌      | ❌
+scale (DPI)           | ☑️      | ☑️    | ❌      | ❌
+os theme              | ☑️      | ☑️    | ❌      | ❌
+transparent windows   | ❌      | ❌    | ☑️      | ❌
+mouse input           | ☑️      | ☑️    | ❌      | ❌
+keyboard buttons      | ☑️      | ☑️    | ❌      | ❌
 keyboard languages    | ❌      | ❌    | ❌      | ❌
-touch input           | ☑️       | ❌    | ❌      | ❌
-pen input             | ☑️       | ❌    | ❌      | ❌
+touch input           | ☑️      | ❌    | ❌      | ❌
+pen input             | ☑️      | ❌    | ❌      | ❌
 gamepad input         | ❌      | ❌    | ❌      | ❌
-window position       | ☑️       | ☑️     | 💀      | ❌
-set_title()           | ☑️       | ☑️     | ❌      | ❌
+window position       | ☑️      | ☑️    | 💀      | ❌
+set_title()           | ☑️      | ☑️    | ❌      | ❌
 set_icon()            | ❌      | ❌    | ❌      | ❌
-hide/show/set_cursor()| ☑️       | ☑️    | ❌      | ❌
+hide/show/set_cursor()| ☑️      | ☑️    | ❌      | ❌
 set_min_size()        | ❌      | ❌    | ❌      | ❌
-set_size()            | ☑️       | ❌    | ❌      | ❌
-set_posisition()      | ☑️       | ❌    | 💀      | ❌
+set_size()            | ☑️      | ❌    | ❌      | ❌
+set_posisition()      | ☑️      | ❌    | 💀      | ❌
 
 ☑️  - works!  
 ❌ - not yet implemented  

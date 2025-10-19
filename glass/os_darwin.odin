@@ -215,7 +215,7 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_se
 	}
 
 	type := event->type()
-	
+
 	if type == .KeyDown { curr_window.key_down[glass_key] = true }
 	if type == .KeyUp   { curr_window.key_down[glass_key] = false }
 	if type == .FlagsChanged {
@@ -242,8 +242,8 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_
 	}
 	pos := event->locationInWindow()
 	last := curr_window.pointer.pos
-	curr_window.pointer.pos = [2]f32{f32(pos.x), f32(curr_window.size.y)-f32(pos.y)}
-	curr_window.pointer.dpos = [2]f32{f32(event->deltaX()), f32(event->deltaY())}
+	curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
+	curr_window.pointer.dpos = [2]f32{f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
 
 	type := event->type()
 	if type == .LeftMouseDown  { curr_window.pointer.buttons[0] = true }
@@ -310,20 +310,9 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	w.os_window = NS.Window_alloc()
 	w.os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
 
-	screen := intrinsics.objc_send(^NS.Screen, w.os_window, "screen")
-	screen_size := screen->visibleFrame().size
-	center := NS.Point{
-		(screen_size.width - NS.Float(width))/2,
-		(screen_size.height - NS.Float(height))/2
-	}
-	w.os_window->setFrameOrigin(center)
 	w.os_window->setDelegate(delegate)
 	w.os_window->setAcceptsMouseMovedEvents(true)
-
-	s := NS.String_alloc()
-	s = s->initWithOdinString(title)
-	w.os_window->setTitle(s)
-	s->release()
+	set_title(w, title)
 
 	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
 	attributes := [?]i32{
@@ -358,13 +347,14 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	// os_window->setTitlebarAppearsTransparent(true)
 
 	w.os_window->makeKeyAndOrderFront(nil)
+	w.os_window->setIsVisible(true)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
 	w.size = [2]f32{width, height}
 }
 
 run :: proc() {
-	assert(app != nil, "call .create_window() first")
+	assert(app != nil, "call glass.create_window() first")
 	app->run()
 }
 
@@ -404,4 +394,3 @@ show_cursor :: proc() {
 set_cursor :: proc "contextless" (pos: [2]f32) {
 	WarpMouseCursorPosition([2]f64{f64(pos.x), f64(pos.y)})
 }
-
