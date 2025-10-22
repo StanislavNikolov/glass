@@ -164,6 +164,7 @@ create_window :: proc(
 	append(&w.pointers, Pointer{})
 	w.pointer = &w.pointers[0]
 	_create_window(w, title, width, height)
+	w.last_render = time.now()
 	return w
 }
 
