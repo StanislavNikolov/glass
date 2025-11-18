@@ -151,10 +151,11 @@ Key :: enum u8 {
 curr_window: ^Window
 
 create_window :: proc(
-	$title: string,
-	width, height: f32,
 	setup: #type proc(),
 	on_render: #type proc() -> bool,
+	title: string = "glass",
+	width: f32 = 0, // pixels, 0=auto
+	height: f32 = 0, // pixels, 0=auto
 ) -> ^Window {
 	w := new(Window)
 	w.setup = setup

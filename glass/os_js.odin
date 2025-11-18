@@ -2,6 +2,7 @@ package glass
 
 import "core:fmt"
 import "core:strings"
+import "core:strconv"
 import "core:sys/wasm/js"
 import "base:runtime"
 import webgl "vendor:wasm/WebGL"
@@ -238,26 +239,147 @@ map_opengl_to_webgl_functions :: proc() {
 }
 
 
+// WIP implementation for multiple windows/webgl contexts
+/*
 @export step :: proc "contextless" () -> bool {
 	if !running { return true }
 
 	context = runtime.default_context()
 
 	if !inited {
-		result := webgl.CreateCurrentContextById("canvas", nil)
-		map_opengl_to_webgl_functions()
+		js.evaluate("S=new CSSStyleSheet()")
+		js.evaluate("S.insertRule(\"body{margin:0;min-height:100vh}\")")
+		js.evaluate("S.insertRule(\"canvas{width:100%;height:100%}\")")
+		js.evaluate("document.adoptedStyleSheets=[S]")
+		js.evaluate("R=()=>{for(c of document.querySelectorAll('canvas')){r=c.getBoundingClientRect();c.width=r.width;c.height=r.height}}")
 
-		for w in windows {
+		map_opengl_to_webgl_functions()
+		for w, i in windows {
+			js.evaluate("_c=document.createElement('canvas')")
+
+			set_id_cmd: [16]u8
+			copy(set_id_cmd[:], "_c.id=")
+			id := strconv.write_int(set_id_cmd[6:], i64(i), 10)
+			js.evaluate(string(set_id_cmd[:6+len(id)]))
+
+			js.evaluate("document.body.appendChild(_c)")
+			result := webgl.CreateCurrentContextById(id, nil)
 			w.setup()
 		}
 		inited = true
 	}
 
-	for w in windows {
+	js.evaluate("R()")
+	for w, i in windows {
+		buf: [16]u8
+		id := strconv.write_int(buf[:], i64(i), 10)
+		webgl.SetCurrentContextById(id)
+		rect := js.get_bounding_client_rect(id)
+		w.size.x = f32(rect.width)
+		w.size.y = f32(rect.height)
+		webgl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
 		w.on_render()
 	}
 
 	// fmt.println("Running")
+	return true
+}
+*/
+
+js_cb_mouse_move :: proc (e: js.Event) {
+	w := cast(^Window)e.user_data
+	w.pointer.pos.x = f32(e.data.mouse.page.x) * w.scale
+	w.pointer.pos.y = f32(e.data.mouse.page.y) * w.scale
+}
+
+js_cb_key :: proc (e: js.Event) {
+	w := cast(^Window)e.user_data
+
+	gk: Key
+	if len(e.key.code) == 4 && e.key.code[:3] == "Key" {
+		gk = Key(u8(Key.A) + e.key.code[3] - 'A')
+	} else {
+		switch e.key.code {
+			case "IntlBackslash": { gk = .apostrophe }
+			case "Minus": { gk = .minus }
+			case "Equal": { gk = .equals }
+			case "BracketLeft": { gk = .left_bracket }
+			case "BracketRight": { gk = .right_bracket }
+			case "Semicolon": { gk = .semicolon }
+			case "Quote": { gk = .quote }
+			case "Backspace": { gk = .backspace }
+			case "Backslash": { gk = .back_slash }
+			case "Comma": { gk = .comma }
+			case "Period": { gk = .dot }
+			case "Slash": { gk = .forward_slash }
+			case "Tab": { gk = .tab }
+			case "Enter": { gk = .enter }
+			case "Escape": { gk = .escape }
+			case "AltLeft": { gk = .left_alt }
+			case "AltRight": { gk = .right_alt }
+			case "ControlLeft": { gk = .left_shift }
+			case "ControlRight": { gk = .right_shift }
+			case "MetaLeft": { gk = .left_windows_key }
+			case "MetaRight": { gk = .right_windows_key }
+			case "ShiftLeft": { gk = .left_shift }
+			case "ShiftRight": { gk = .right_shift }
+			case "ArrowUp": { gk = .arrow_up }
+			case "ArrowDown": { gk = .arrow_down }
+			case "ArrowLeft": { gk = .arrow_left }
+			case "ArrowRight": { gk = .arrow_right }
+		}
+	}
+
+	if gk == nil {
+		// fmt.println("UNRECOGNIZED", int(e.key.char), e.key)
+		return
+	}
+
+	w.key_down[gk] = (e.kind == .Key_Down)
+
+	w.key_down[Key.control]     = w.key_down[Key.left_control]     || w.key_down[Key.right_control]
+	w.key_down[Key.shift]       = w.key_down[Key.left_shift]       || w.key_down[Key.right_shift]
+	w.key_down[Key.windows_key] = w.key_down[Key.left_windows_key] || w.key_down[Key.right_windows_key]
+	w.key_down[Key.alt]         = w.key_down[Key.left_alt]         || w.key_down[Key.right_alt]
+}
+
+@export step :: proc "contextless" () -> bool {
+	if !running { return true }
+
+	context = runtime.default_context()
+	assert(len(windows) == 1)
+
+	if !inited {
+		js.evaluate("S=new CSSStyleSheet()")
+		js.evaluate("S.insertRule(\"body{margin:0}\")")
+		js.evaluate("S.insertRule(\"canvas{width:100vw;height:100vh;display:block}\")")
+		js.evaluate("document.adoptedStyleSheets=[S]")
+		js.evaluate("R=()=>{s=window.devicePixelRatio;c.width=s*innerWidth;c.height=s*innerHeight}")
+
+		js.evaluate("c=document.createElement('canvas')")
+		js.evaluate("c.id=0;c.setAttribute('tabindex', 1)")
+		js.evaluate("document.body.appendChild(c);c.focus()")
+
+		map_opengl_to_webgl_functions()
+		webgl.CreateCurrentContextById("0", nil)
+		curr_window = windows[0]
+		windows[0].setup()
+		inited = true
+
+		js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse_move)
+		js.add_event_listener("0", .Key_Up, windows[0], js_cb_key)
+		js.add_event_listener("0", .Key_Down, windows[0], js_cb_key)
+	}
+
+	js.evaluate("R()")
+	rect := js.get_bounding_client_rect("0")
+	curr_window = windows[0]
+	windows[0].scale = f32(js.device_pixel_ratio())
+	windows[0].size.x = f32(rect.width) * windows[0].scale
+	windows[0].size.y = f32(rect.height) * windows[0].scale
+	webgl.Viewport(0, 0, i32(windows[0].size.x), i32(windows[0].size.y))
+	windows[0].on_render()
+
 	return true
 }
 
