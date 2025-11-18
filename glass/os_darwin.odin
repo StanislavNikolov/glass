@@ -308,7 +308,11 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	}
 
 	w.os_window = NS.Window_alloc()
+	width, height := width, height
+	if width == 0 { width = 1280 }
+	if height == 0 { height = 720 }
 	w.os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
+	w.size = [2]f32{width, height}
 
 	w.os_window->setDelegate(delegate)
 	w.os_window->setAcceptsMouseMovedEvents(true)
@@ -350,7 +354,6 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	w.os_window->setIsVisible(true)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
-	w.size = [2]f32{width, height}
 }
 
 run :: proc() {

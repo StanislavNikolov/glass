@@ -1,8 +1,6 @@
 package glass
 
-import "core:fmt"
 import "core:strings"
-import "core:strconv"
 import "core:sys/wasm/js"
 import "base:runtime"
 import webgl "vendor:wasm/WebGL"
@@ -39,9 +37,9 @@ bridge_ShaderSource :: proc "c" (shader: u32, count: i32, str: [^]cstring, lengt
 	context = runtime.default_context()
 	assert(count == 1)
 	code := strings.string_from_ptr(auto_cast str[0], int(length[0]))
-	codes := [3]string{
-		"#version 300 es\n",
-		"precision highp float;\n",
+	codes := [?]string{
+		// "#version 300 es\n",
+		// "precision highp float;\n",
 		code
 	}
 	webgl.ShaderSource(auto_cast shader, codes[:])
