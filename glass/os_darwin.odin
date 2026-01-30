@@ -17,6 +17,13 @@ foreign CG {
 	AssociateMouseAndMouseCursorPosition :: proc(connected: bool) ---
 }
 
+// foreign import CGL "system:OpenGL.framework"
+// foreign CGL {
+//     CGLFlushDrawable :: proc(ctx: rawptr) -> i32 ---
+//    	glClearColor :: proc (red, green, blue, alpha: f32) ---
+// 	glClear :: proc(mask: u32) ---
+// }
+
 @(objc_class="NSOpenGLPixelFormat")
 NSOpenGLPixelFormat :: struct {using _: NS.Object }
 
@@ -37,9 +44,10 @@ view2window: map[^intrinsics.objc_object]^Window
 
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
 	curr_window = view2window[self]
-    intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
+	intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
 	if (render()) {
 		intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
+		// CGLFlushDrawable(cgl_ctx)
 	}
 }
 
@@ -106,6 +114,7 @@ macos_cb_close :: proc(notif: ^NS.Notification) {
 prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
 	curr_window = view2window[self]
+
 	update_window_size_and_position(curr_window)
 	if curr_window.setup != nil {
 		curr_window.setup()
@@ -243,15 +252,17 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_
 	pos := event->locationInWindow()
 	last := curr_window.pointer.pos
 	curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
-	curr_window.pointer.dpos = [2]f32{f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
+	curr_window.pointer.dpos = {f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
 
-	type := event->type()
-	if type == .LeftMouseDown  { curr_window.pointer.buttons[0] = true }
-	if type == .LeftMouseUp    { curr_window.pointer.buttons[0] = false }
-	if type == .OtherMouseDown { curr_window.pointer.buttons[1] = true }
-	if type == .OtherMouseUp   { curr_window.pointer.buttons[1] = false }
-	if type == .RightMouseDown { curr_window.pointer.buttons[2] = true }
-	if type == .RightMouseUp   { curr_window.pointer.buttons[2] = false }
+	#partial switch event->type() {
+		case .LeftMouseDown, .RightMouseDown, .OtherMouseDown:
+			curr_window.pointer.buttons[event->buttonNumber()] = true
+		case .LeftMouseUp, .RightMouseUp, .OtherMouseUp:
+			curr_window.pointer.buttons[event->buttonNumber()] = false
+		case .ScrollWheel:
+			curr_window.pointer.wheel = {f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
+	}
+
 }
 
 opengl_lib: dynlib.Library
@@ -262,7 +273,8 @@ set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
 _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	if app == nil {
 		app = NS.Application_sharedApplication() // Slow! 50+ ms
-		NS.Application_setActivationPolicy(app, .Regular)
+		app->setActivationPolicy(.Regular)
+		// NS.Application_setActivationPolicy(app, .Regular)
 
 		// Create a new class derived from NSOpenGLView.
 		GlViewClass = NS.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
@@ -281,6 +293,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
 		// NS.class_addMethod(GlViewClass, NS.sel_registerName("themeChanged:"), auto_cast macos_cb_theme, "v@:@")
 		NS.objc_registerClassPair(GlViewClass)
@@ -296,10 +309,10 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		)
 
 		// TODO what happens with multiple displays? When displays change?
-
 		display_link: CV.DisplayLinkRef
 		CV.DisplayLinkCreateWithActiveCGDisplays(&display_link)
 		CV.DisplayLinkSetOutputCallback(display_link, auto_cast display_link_cb, nil)
+		// CV.DisplayLinkSetCurrentCGDisplayFromOpenGLContext(display_link, )
 		CV.DisplayLinkStart(display_link)
 
 		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
@@ -316,6 +329,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 
 	w.os_window->setDelegate(delegate)
 	w.os_window->setAcceptsMouseMovedEvents(true)
+	// w.os_window->center()
 	set_title(w, title)
 
 	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
@@ -354,6 +368,11 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	w.os_window->setIsVisible(true)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
+	swap_interval: i32 = 1
+	intrinsics.objc_send(^NS.Object, w.glContext, "setValues:forParameter:",
+		&swap_interval,
+		cast(i32)222 /*NSOpenGLCPSwapInterval*/
+	)
 }
 
 run :: proc() {
