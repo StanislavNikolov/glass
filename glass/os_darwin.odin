@@ -17,13 +17,6 @@ foreign CG {
 	AssociateMouseAndMouseCursorPosition :: proc(connected: bool) ---
 }
 
-// foreign import CGL "system:OpenGL.framework"
-// foreign CGL {
-//     CGLFlushDrawable :: proc(ctx: rawptr) -> i32 ---
-//    	glClearColor :: proc (red, green, blue, alpha: f32) ---
-// 	glClear :: proc(mask: u32) ---
-// }
-
 @(objc_class="NSOpenGLPixelFormat")
 NSOpenGLPixelFormat :: struct {using _: NS.Object }
 
@@ -42,7 +35,7 @@ delegate: ^NS.WindowDelegate
 GlViewClass: NS.Class
 view2window: map[^intrinsics.objc_object]^Window
 
-macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect, ) {
+macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect) {
 	curr_window = view2window[self]
 	intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
 	if (render()) {
@@ -113,6 +106,7 @@ macos_cb_close :: proc(notif: ^NS.Notification) {
 
 prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	context = runtime.default_context()
+
 	curr_window = view2window[self]
 
 	update_window_size_and_position(curr_window)
@@ -149,6 +143,12 @@ display_link_cb :: proc "c" (displayLink: rawptr, inNow: rawptr, inOutputTime: r
 	}
     return 0
 }
+
+// macos_timer_cb :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr, timer: ^NS.Object) {
+// 	for _, w in view2window {
+// 		intrinsics.objc_send(nil, w.glView, "setNeedsDisplay:", cast(bool)true)
+// 	}
+// }
 
 macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsics.objc_selector) -> bool {
     return cast(bool)true
@@ -296,6 +296,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
 		// NS.class_addMethod(GlViewClass, NS.sel_registerName("themeChanged:"), auto_cast macos_cb_theme, "v@:@")
+		// NS.class_addMethod(GlViewClass, NS.sel_registerName("isOpaque"), auto_cast macos_return_true_lol, "B@:")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -315,6 +316,25 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		// CV.DisplayLinkSetCurrentCGDisplayFromOpenGLContext(display_link, )
 		CV.DisplayLinkStart(display_link)
 
+		// delegate_class := NS.objc_lookUpClass("glassdelegate")
+		// NS.class_addMethod(delegate_class, NS.sel_registerName("timerFired:"), auto_cast macos_timer_cb, "v@:@")
+		// timer := intrinsics.objc_send(^NS.Object,
+		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSTimer"),
+		// 	"timerWithTimeInterval:target:selector:userInfo:repeats:",
+		// 	cast(f64)(0.001),
+		// 	cast(^NS.Object)delegate,
+		// 	NS.sel_registerName("timerFired:"),
+		// 	cast(^NS.Object)nil,
+		// 	cast(bool)true,
+		// )
+		// run_loop := intrinsics.objc_send(^NS.Object,
+		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSRunLoop"),
+		// 	"currentRunLoop",
+		// )
+		// // NSRunLoopCommonModes = @"kCFRunLoopCommonModes"
+		// mode := NS.String_alloc()->initWithOdinString("kCFRunLoopCommonModes")
+		// intrinsics.objc_send(nil, run_loop, "addTimer:forMode:", timer, mode)
+
 		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
 		gl.load_up_to(4, 1, auto_cast set_proc_addr)
 		dynlib.unload_library(opengl_lib)
@@ -329,17 +349,25 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 
 	w.os_window->setDelegate(delegate)
 	w.os_window->setAcceptsMouseMovedEvents(true)
-	// w.os_window->center()
+	w.os_window->center()
 	set_title(w, title)
 
 	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
 	attributes := [?]i32{
-        5 /* DoubleBuffer */,
-        12 /* DepthSize */, 24,
-		55 /* SampleBuffers */, 1,
-		56 /* Samples */, 4,
-		59 /* Multisample */,
-        99 /*.OpenGLProfile */, 0x4100, /* 4.1 */
+		 5 /* DoubleBuffer */,
+		99 /* OpenGLProfile */, 0x4100, /* 4.1 */
+
+		 8 /* ColorSize   */, 24,
+		11 /* AlphaSize   */, 8,
+		12 /* DepthSize   */, 24,
+		13 /* StencilSize */, 8,
+
+		// 59 /* Multisample */,
+		// 55 /* SampleBuffers */, 1,
+		// 56 /* Samples */, 4,
+
+		55 /* SampleBuffers */, 0,
+
 		0 /* End */
     }
 
@@ -352,27 +380,30 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		^CustomOpenGLView,
 		intrinsics.objc_send(^CustomOpenGLView, cast(^NS.Object)cast(uintptr)GlViewClass, "alloc"),
 		"initWithFrame:pixelFormat:",
-		NS.Rect{{0,0},{0,0}},
+		NS.Rect{{0,0},{NS.Float(width),NS.Float(height)}},
 		pixFmt,
 	)
+	pixFmt->release()
 	assert(w.glView != nil, "Failed to init OpenGLView")
+
+	// The default, no need to call it
+	// intrinsics.objc_send(nil, w.glView, "setWantsBestResolutionOpenGLSurface:", cast(bool)true)
 	view2window[w.glView] = w
 
-	// intrinsics.objc_send(nil, glView, "setNeedsDisplay:", cast(bool)true)
 	w.os_window->setContentView(auto_cast w.glView)
-	w.os_window->setOpaque(false)
-	// os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
-	// os_window->setTitlebarAppearsTransparent(true)
-
 	w.os_window->makeKeyAndOrderFront(nil)
-	w.os_window->setIsVisible(true)
+
+	w.os_window->setOpaque(true)
+	// w.os_window->setOpaque(false)
+	// w.os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
+	// w.os_window->setTitlebarAppearsTransparent(true)
 
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
-	swap_interval: i32 = 1
-	intrinsics.objc_send(^NS.Object, w.glContext, "setValues:forParameter:",
-		&swap_interval,
-		cast(i32)222 /*NSOpenGLCPSwapInterval*/
-	)
+	// swap_interval: i32 = 0
+	// intrinsics.objc_send(^NS.Object, w.glContext, "setValues:forParameter:",
+	// 	&swap_interval,
+	// 	cast(i32)222 /*NSOpenGLCPSwapInterval*/
+	// )
 }
 
 run :: proc() {

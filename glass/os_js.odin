@@ -101,6 +101,12 @@ bridge_GetIntegerv :: proc "c" (pname: u32, data: [^]i32) {
 	webgl.GetParameter4i(webgl.Enum(pname), &data[0], &data[1], &data[2], &data[3])
 }
 
+bridge_GenTextures :: proc "c" (cnt: i32, textures: [^]u32) {
+	context = runtime.default_context()
+	assert(cnt == 1)
+	textures[0] = u32(webgl.CreateTexture())
+}
+
 map_opengl_to_webgl_functions :: proc() {
 	// The "proper" way to do it  with set_proc_addr will add a ton of
 	// strings in the output binary, which we don't want for a web build.
@@ -125,6 +131,7 @@ map_opengl_to_webgl_functions :: proc() {
 	gl.impl_GetUniformLocation = auto_cast bridge_GetUniformLocation
 	gl.impl_ShaderSource       = auto_cast bridge_ShaderSource
 	gl.impl_GetIntegerv        = auto_cast bridge_GetIntegerv
+	gl.impl_GenTextures        = auto_cast bridge_GenTextures
 
 	gl.impl_BindVertexArray = auto_cast webgl.BindVertexArray
 	gl.impl_Clear           = auto_cast webgl.Clear
@@ -284,10 +291,16 @@ map_opengl_to_webgl_functions :: proc() {
 }
 */
 
-js_cb_mouse_move :: proc (e: js.Event) {
+import "core:fmt"
+js_cb_mouse :: proc (e: js.Event) {
 	w := cast(^Window)e.user_data
 	w.pointer.pos.x = f32(e.data.mouse.page.x) * w.scale
 	w.pointer.pos.y = f32(e.data.mouse.page.y) * w.scale
+	w.pointer.buttons[0] = 0 in e.data.mouse.buttons
+	w.pointer.buttons[1] = 1 in e.data.mouse.buttons
+	w.pointer.buttons[2] = 2 in e.data.mouse.buttons
+	w.pointer.buttons[3] = 3 in e.data.mouse.buttons
+	w.pointer.buttons[4] = 4 in e.data.mouse.buttons
 }
 
 js_cb_key :: proc (e: js.Event) {
@@ -361,22 +374,25 @@ js_cb_key :: proc (e: js.Event) {
 		map_opengl_to_webgl_functions()
 		webgl.CreateCurrentContextById("0", nil)
 		curr_window = windows[0]
-		windows[0].setup()
-		inited = true
 
-		js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse_move)
+		js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse)
+		js.add_event_listener("0", .Mouse_Down, windows[0], js_cb_mouse)
+		js.add_event_listener("0", .Mouse_Up, windows[0], js_cb_mouse)
 		js.add_event_listener("0", .Key_Up, windows[0], js_cb_key)
 		js.add_event_listener("0", .Key_Down, windows[0], js_cb_key)
+
+		js.evaluate("R()")
+		rect := js.get_bounding_client_rect("0")
+		curr_window = windows[0]
+		windows[0].scale = f32(js.device_pixel_ratio())
+		windows[0].size.x = f32(rect.width) * windows[0].scale
+		windows[0].size.y = f32(rect.height) * windows[0].scale
+		windows[0].setup()
+		inited = true
 	}
 
-	js.evaluate("R()")
-	rect := js.get_bounding_client_rect("0")
-	curr_window = windows[0]
-	windows[0].scale = f32(js.device_pixel_ratio())
-	windows[0].size.x = f32(rect.width) * windows[0].scale
-	windows[0].size.y = f32(rect.height) * windows[0].scale
 	webgl.Viewport(0, 0, i32(windows[0].size.x), i32(windows[0].size.y))
-	windows[0].on_render()
+	render()
 
 	return true
 }
