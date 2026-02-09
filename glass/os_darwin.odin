@@ -87,7 +87,7 @@ macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
 	notif_window := notif->object()
 	for view, &window in view2window {
 		if window.os_window != notif_window { continue }
-		update_window_size_and_position(curr_window)
+		update_window_size_and_position(window)
 		break
 	}
 }
@@ -295,8 +295,6 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
-		// NS.class_addMethod(GlViewClass, NS.sel_registerName("themeChanged:"), auto_cast macos_cb_theme, "v@:@")
-		// NS.class_addMethod(GlViewClass, NS.sel_registerName("isOpaque"), auto_cast macos_return_true_lol, "B@:")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -331,7 +329,6 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSRunLoop"),
 		// 	"currentRunLoop",
 		// )
-		// // NSRunLoopCommonModes = @"kCFRunLoopCommonModes"
 		// mode := NS.String_alloc()->initWithOdinString("kCFRunLoopCommonModes")
 		// intrinsics.objc_send(nil, run_loop, "addTimer:forMode:", timer, mode)
 
@@ -398,12 +395,13 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	// w.os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
 	// w.os_window->setTitlebarAppearsTransparent(true)
 
+	// Needed for multiple windows
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
-	// swap_interval: i32 = 0
-	// intrinsics.objc_send(^NS.Object, w.glContext, "setValues:forParameter:",
-	// 	&swap_interval,
-	// 	cast(i32)222 /*NSOpenGLCPSwapInterval*/
-	// )
+	swap_interval: i32 = 0
+	intrinsics.objc_send(^NS.Object, w.glContext, "setValues:forParameter:",
+		&swap_interval,
+		cast(i32)222 /*NSOpenGLCPSwapInterval*/
+	)
 }
 
 run :: proc() {
