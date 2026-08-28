@@ -11,10 +11,12 @@ import gl "vendor:OpenGL"
 foreign import CG "system:CoreGraphics.framework"
 @(link_prefix="CG")
 foreign CG {
-	DisplayHideCursor :: proc(unused: u32) ---
-	DisplayShowCursor :: proc(unused: u32) ---
-	WarpMouseCursorPosition :: proc(point: [2]f64) ---
-	AssociateMouseAndMouseCursorPosition :: proc(connected: bool) ---
+	DisplayHideCursor :: proc(display: u32) -> i32 ---
+	DisplayShowCursor :: proc(display: u32) -> i32 ---
+	WarpMouseCursorPosition :: proc(new_position: NS.Point) -> i32 ---
+	AssociateMouseAndMouseCursorPosition :: proc(connected: b32) -> i32 ---
+	MainDisplayID :: proc() -> u32 ---
+	DisplayBounds :: proc(display: u32) -> NS.Rect ---
 }
 
 @(objc_class="NSOpenGLPixelFormat")
@@ -85,7 +87,7 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 
 macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
 	notif_window := notif->object()
-	for view, &window in view2window {
+	for _, &window in view2window {
 		if window.os_window != notif_window { continue }
 		update_window_size_and_position(window)
 		break
@@ -95,7 +97,7 @@ macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
 macos_cb_close :: proc(notif: ^NS.Notification) {
 	context = runtime.default_context()
 	notif_window := notif->object()
-	for view, &window in view2window {
+	for _, &window in view2window {
 		if window.os_window != notif_window { continue }
 		// TODO call user's on_close
 		// Delete window
@@ -249,16 +251,16 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_
 		if view != self { continue }
 		curr_window = window
 	}
-	pos := event->locationInWindow()
-	last := curr_window.pointer.pos
-	curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
-	curr_window.pointer.dpos = {f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
 
 	#partial switch event->type() {
 		case .LeftMouseDown, .RightMouseDown, .OtherMouseDown:
 			curr_window.pointer.buttons[event->buttonNumber()] = true
 		case .LeftMouseUp, .RightMouseUp, .OtherMouseUp:
 			curr_window.pointer.buttons[event->buttonNumber()] = false
+		case .MouseMoved, .LeftMouseDragged, .RightMouseDragged:
+			pos := event->locationInWindow()
+			curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
+			curr_window.pointer.dpos = {f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
 		case .ScrollWheel:
 			curr_window.pointer.wheel = {f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
 	}
@@ -359,11 +361,11 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		12 /* DepthSize   */, 24,
 		13 /* StencilSize */, 8,
 
-		// 59 /* Multisample */,
-		// 55 /* SampleBuffers */, 1,
-		// 56 /* Samples */, 4,
+		59 /* Multisample */,
+		55 /* SampleBuffers */, 1,
+		56 /* Samples */, 4,
 
-		55 /* SampleBuffers */, 0,
+		// 55 /* SampleBuffers */, 0,
 
 		0 /* End */
     }
@@ -418,6 +420,7 @@ set_position :: proc(w: ^Window, pos: [2]f32) {
 }
 
 set_size :: proc(w: ^Window, size: [2]f32) {
+	update_window_size_and_position(w)
 	frame := NS.Rect{
 		x = NS.Float(w.position.x),
 		y = NS.Float(w.position.y),
@@ -443,5 +446,5 @@ show_cursor :: proc() {
 	AssociateMouseAndMouseCursorPosition(true)
 }
 set_cursor :: proc "contextless" (pos: [2]f32) {
-	WarpMouseCursorPosition([2]f64{f64(pos.x), f64(pos.y)})
+	WarpMouseCursorPosition(NS.Point{NS.Float(pos.x), NS.Float(pos.y)})
 }

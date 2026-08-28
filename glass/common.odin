@@ -11,6 +11,7 @@ Window :: struct {
 	setup: #type proc(),             // Called once after opengl is loaded.
 	on_render: #type proc() -> bool, // Called by the OS when you are requested to render. Return false to signal nothing was rendered.
 	on_close: #type proc() -> bool,  // Called when user requested window to be closed. Return false to deny.
+	odin_context: runtime.Context,   // The context used for the callback procs
 
 	size: [2]f32,  // client/drawable area only, ignores the titlebar
 	scale: f32,    // Render at this scale. 1.25 means "draw everything 1.25 times bigger"
@@ -158,6 +159,7 @@ create_window :: proc(
 	height: f32 = 0, // pixels, 0=auto
 ) -> ^Window {
 	w := new(Window)
+	w.odin_context = context
 	w.setup = setup
 	w.on_render = on_render
 	w.size = [2]f32{width, height}
@@ -181,14 +183,14 @@ set_cursor_mode :: proc (w: ^Window, mode: CursorMode) {
 }
 
 @private render :: proc "c" () -> (rendered: bool) {
-	for i in 0..<256 {
+	for _, i in curr_window.key_press {
 		curr_window.key_press[i] = curr_window.key_down[i] && !curr_window.last_key_down[i]
 	}
 
 	call_time := time.now()
 	curr_window.dt = f32(time.diff(curr_window.last_render, call_time)) / f32(time.Second)
 	if curr_window.on_render != nil {
-		context = runtime.default_context()
+		context = curr_window.odin_context
 		rendered = curr_window.on_render()
 	}
 	curr_window.last_key_down = curr_window.key_down
