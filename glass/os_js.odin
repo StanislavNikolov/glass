@@ -2,6 +2,7 @@ package glass
 
 import "core:strings"
 import "core:sys/wasm/js"
+import "core:math/linalg"
 import "base:runtime"
 import webgl "vendor:wasm/WebGL"
 import gl "vendor:OpenGL"
@@ -107,6 +108,33 @@ bridge_GenTextures :: proc "c" (cnt: i32, textures: [^]u32) {
 	textures[0] = u32(webgl.CreateTexture())
 }
 
+bridge_GenFramebuffers :: proc "c" (cnt: i32, framebuffers: [^]u32) {
+	context = runtime.default_context()
+	assert(cnt == 1)
+	framebuffers[0] = u32(webgl.CreateFramebuffer())
+}
+
+bridge_DrawBuffer :: proc "c" (buf: u32) {
+    bufs := [1]webgl.Enum{webgl.Enum(buf)}
+    webgl.DrawBuffers(bufs[:])
+}
+
+bridge_UniformMatrix2fv :: proc "c" (loc: i32, cnt: i32, transpose: bool, value: [^]f32) {
+	// context = runtime.default_context(); assert(cnt == 1)
+	mat: ^matrix[2,2]f32 = auto_cast value
+	webgl.UniformMatrix2fv(loc, linalg.transpose(mat^) if transpose else mat^)
+}
+bridge_UniformMatrix3fv :: proc "c" (loc: i32, cnt: i32, transpose: bool, value: [^]f32) {
+	// context = runtime.default_context(); assert(cnt == 1)
+	mat: ^matrix[3,3]f32 = auto_cast value
+	webgl.UniformMatrix3fv(loc, linalg.transpose(mat^) if transpose else mat^)
+}
+bridge_UniformMatrix4fv :: proc "c" (loc: i32, cnt: i32, transpose: bool, value: [^]f32) {
+	// context = runtime.default_context(); assert(cnt == 1)
+	mat: ^matrix[4,4]f32 = auto_cast value
+	webgl.UniformMatrix4fv(loc, linalg.transpose(mat^) if transpose else mat^)
+}
+
 map_opengl_to_webgl_functions :: proc() {
 	// The "proper" way to do it  with set_proc_addr will add a ton of
 	// strings in the output binary, which we don't want for a web build.
@@ -132,13 +160,17 @@ map_opengl_to_webgl_functions :: proc() {
 	gl.impl_ShaderSource       = auto_cast bridge_ShaderSource
 	gl.impl_GetIntegerv        = auto_cast bridge_GetIntegerv
 	gl.impl_GenTextures        = auto_cast bridge_GenTextures
+	gl.impl_GenFramebuffers    = auto_cast bridge_GenFramebuffers
+	gl.impl_DrawBuffer         = auto_cast bridge_DrawBuffer
 
 	gl.impl_BindVertexArray = auto_cast webgl.BindVertexArray
 	gl.impl_Clear           = auto_cast webgl.Clear
 	gl.impl_ClearColor      = auto_cast webgl.ClearColor
 	gl.impl_GetError        = auto_cast webgl.GetError
+	gl.impl_ReadBuffer      = auto_cast webgl.ReadBuffer
 
-	/* Untested */
+	// gl.impl_CheckFramebufferStatus = auto_cast webgl.CheckFramebufferStatus
+
 	gl.impl_ActiveTexture = auto_cast webgl.ActiveTexture
 	gl.impl_AttachShader = auto_cast webgl.AttachShader
 	gl.impl_BindAttribLocation = auto_cast webgl.BindAttribLocation
@@ -233,6 +265,9 @@ map_opengl_to_webgl_functions :: proc() {
 	gl.impl_Uniform2i = auto_cast webgl.Uniform2i
 	gl.impl_Uniform3i = auto_cast webgl.Uniform3i
 	gl.impl_Uniform4i = auto_cast webgl.Uniform4i
+	gl.impl_UniformMatrix2fv = auto_cast bridge_UniformMatrix2fv
+	gl.impl_UniformMatrix3fv = auto_cast bridge_UniformMatrix3fv
+	gl.impl_UniformMatrix4fv = auto_cast bridge_UniformMatrix4fv
 	gl.impl_UseProgram = auto_cast webgl.UseProgram
 	gl.impl_ValidateProgram = auto_cast webgl.ValidateProgram
 	gl.impl_VertexAttrib1f = auto_cast webgl.VertexAttrib1f
@@ -240,6 +275,8 @@ map_opengl_to_webgl_functions :: proc() {
 	gl.impl_VertexAttrib3f = auto_cast webgl.VertexAttrib3f
 	gl.impl_VertexAttrib4f = auto_cast webgl.VertexAttrib4f
 	gl.impl_VertexAttribPointer = auto_cast webgl.VertexAttribPointer
+	gl.impl_VertexAttribDivisor = auto_cast webgl.VertexAttribDivisor
+	gl.impl_DrawElementsInstanced = auto_cast webgl.DrawElementsInstanced
 	gl.impl_Viewport = auto_cast webgl.Viewport
 }
 
@@ -301,6 +338,7 @@ js_cb_mouse :: proc (e: js.Event) {
 	w.pointer.buttons[2] = 2 in e.data.mouse.buttons
 	w.pointer.buttons[3] = 3 in e.data.mouse.buttons
 	w.pointer.buttons[4] = 4 in e.data.mouse.buttons
+	fmt.println("ASD", e)
 }
 
 js_cb_key :: proc (e: js.Event) {
@@ -354,6 +392,19 @@ js_cb_key :: proc (e: js.Event) {
 	w.key_down[Key.alt]         = w.key_down[Key.left_alt]         || w.key_down[Key.right_alt]
 }
 
+js_cb_pointer :: proc (e: js.Event) {
+	w := cast(^Window)e.user_data
+	D := e.data.mouse
+	w.pointer.pos.x = f32(D.page.x) * w.scale
+	w.pointer.pos.y = f32(D.page.y) * w.scale
+	w.pointer.buttons[0] = 0 in D.buttons
+	// w.pointer.buttons[1] = 1 in e.data.mouse.buttons
+	// w.pointer.buttons[2] = 2 in e.data.mouse.buttons
+	// w.pointer.buttons[3] = 3 in e.data.mouse.buttons
+	// w.pointer.buttons[4] = 4 in e.data.mouse.buttons
+	// fmt.println("ASD", e.data.mouse)
+}
+
 @export step :: proc "contextless" () -> bool {
 	if !running { return true }
 
@@ -375,11 +426,16 @@ js_cb_key :: proc (e: js.Event) {
 		webgl.CreateCurrentContextById("0", nil)
 		curr_window = windows[0]
 
-		js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse)
-		js.add_event_listener("0", .Mouse_Down, windows[0], js_cb_mouse)
-		js.add_event_listener("0", .Mouse_Up, windows[0], js_cb_mouse)
+		// js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse)
+		// js.add_event_listener("0", .Mouse_Down, windows[0], js_cb_mouse)
+		// js.add_event_listener("0", .Mouse_Up, windows[0], js_cb_mouse)
 		js.add_event_listener("0", .Key_Up, windows[0], js_cb_key)
 		js.add_event_listener("0", .Key_Down, windows[0], js_cb_key)
+		js.add_event_listener("0", .Pointer_Enter, windows[0], js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Down,  windows[0], js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Move,  windows[0], js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Up,    windows[0], js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Leave, windows[0], js_cb_pointer)
 
 		js.evaluate("R()")
 		rect := js.get_bounding_client_rect("0")
