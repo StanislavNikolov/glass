@@ -25,13 +25,16 @@ import gl "vendor:OpenGL"
 
 @private window_class: win.ATOM
 
-@private _create_window :: proc (w: ^Window, $title: string, width, height: f32) {
+@private _create_window :: proc (w: ^Window, title: string, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
+	w_title := win.utf8_to_wstring_alloc(title, context.allocator)
+	defer delete(w_title)
+
 	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
 	assert(instance != nil, "Failed to fetch current instance")
-	class_name := win.L("window")
+	class_name :: "window"
 
 	if window_class == 0 {
 		cls := win.WNDCLASSW {
@@ -69,13 +72,14 @@ import gl "vendor:OpenGL"
 
 		win.gl_set_proc_address(&win.wglChoosePixelFormatARB, "wglChoosePixelFormatARB")
 		win.gl_set_proc_address(&win.wglCreateContextAttribsARB, "wglCreateContextAttribsARB")
+		win.gl_set_proc_address(&win.wglSwapIntervalEXT, "wglSwapIntervalEXT")
 	}
 
 	// HACK: Some events are sent before window creation is finished. That's
 	// why curr_window is set before calling win.CreateWindow
 	curr_window = w
 	w.os_handle = win.CreateWindowW(class_name,
-		win.L(title),
+		w_title,
 		win.WS_OVERLAPPEDWINDOW | win.WS_VISIBLE | win.CS_OWNDC,
 		win.CW_USEDEFAULT, win.CW_USEDEFAULT, i32(width), i32(height),
 		nil, nil, instance, nil
@@ -96,12 +100,22 @@ import gl "vendor:OpenGL"
 	attribs := [?]i32{
 		win.WGL_DRAW_TO_WINDOW_ARB, 1,
 		win.WGL_SUPPORT_OPENGL_ARB, 1,
-		win.WGL_DOUBLE_BUFFER_ARB, 1,
-		win.WGL_PIXEL_TYPE_ARB, win.WGL_TYPE_RGBA_ARB,
-		win.WGL_COLOR_BITS_ARB, 32,
-		win.WGL_DEPTH_BITS_ARB, 24,
-		win.WGL_STENCIL_BITS_ARB, 8,
-		//win.WGL_SAMPLES_ARB, 8,
+		// win.WGL_ACCELERATION_ARB,   win.WGL_FULL_ACCELERATION_ARB,
+
+		win.WGL_DOUBLE_BUFFER_ARB,  1,
+		win.WGL_PIXEL_TYPE_ARB,     win.WGL_TYPE_RGBA_ARB,
+		win.WGL_COLOR_BITS_ARB,     24,
+		win.WGL_ALPHA_BITS_ARB,     8,
+		win.WGL_DEPTH_BITS_ARB,     24,
+		win.WGL_STENCIL_BITS_ARB,   8,
+		win.WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB, 1,
+
+		// win.WGL_SAMPLES_ARB,        4,
+		// win.WGL_SAMPLE_BUFFERS_ARB, 1,
+
+		win.WGL_SAMPLES_ARB,        0,
+		win.WGL_SAMPLE_BUFFERS_ARB, 0,
+
 		0, // End
 	}
 
@@ -109,7 +123,6 @@ import gl "vendor:OpenGL"
 	num_formats: win.DWORD
 
 	ok := win.wglChoosePixelFormatARB(w.device_context, &attribs[0], nil, 1, &pixel_format, &num_formats)
-	fmt.println(pixel_format, num_formats, ok)
 
 	assert(pixel_format != 0, "Failed to find a suitable pixel format")
 	pfd: win.PIXELFORMATDESCRIPTOR
@@ -120,14 +133,16 @@ import gl "vendor:OpenGL"
         win.WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
         win.WGL_CONTEXT_MINOR_VERSION_ARB, 1,
         win.WGL_CONTEXT_PROFILE_MASK_ARB, win.WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
-        win.WGL_CONTEXT_FLAGS_ARB, win.WGL_CONTEXT_DEBUG_BIT_ARB,
+        // win.WGL_CONTEXT_FLAGS_ARB, win.WGL_CONTEXT_DEBUG_BIT_ARB,
         0
     }
 	w.gl_context = win.wglCreateContextAttribsARB(w.device_context, nil, &context_attribs[0])
 	win.wglMakeCurrent(w.device_context, w.gl_context)
 	gl.load_up_to(4, 1, win.gl_set_proc_address)
+	win.wglSwapIntervalEXT(1) // TODO this or DWMFlus?!
+	// win.wglSwapIntervalEXT(0)
 
-	fmt.println(gl.GetString(gl.VERSION))
+	log.info(gl.GetString(gl.VERSION))
 
 	if w.setup != nil {
 		w.setup()
@@ -232,7 +247,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 			flags: u32 = win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_NOOWNERZORDER | win.SWP_NOSENDCHANGING | win.SWP_NOREDRAW
 			win.SetWindowPos(w.os_handle, nil, x+w.move_delta.x, y+w.move_delta.y, 0, 0, flags)
 		}
-		
+
 		return 0
 
 	case win.WM_WINDOWPOSCHANGED:
@@ -247,7 +262,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	case win.WM_KEYDOWN, win.WM_KEYUP, win.WM_SYSKEYDOWN, win.WM_SYSKEYUP:
 		// Although we receive a DOWN event when the windows key is pressed, we
 		// don't get the matching UP event. To fix that we have to register
-		// hooks, hotkeys or other shenanigans. 
+		// hooks, hotkeys or other shenanigans.
 		// if wparam == win.VK_LWIN { return 0 }
 		w := handle2win[hwnd] or_else curr_window
 
@@ -400,11 +415,11 @@ get_current_theme :: proc() -> Theme {
         &value,
         &size
     )
-    
+
     if u32(result) != win.ERROR_SUCCESS {
         return .Light
     }
-    
+
     return .Dark if value == 0 else .Light
 }
 
@@ -449,6 +464,8 @@ get_current_theme :: proc() -> Theme {
 	//win.ShowCursor(false)
 }
 
+import "core:time"
+import "core:log"
 run :: proc() {
 	for {
 		msg: win.MSG
@@ -464,11 +481,13 @@ run :: proc() {
 			gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
 			rendered := render()
 			if rendered {
+				b := time.now()
 				win.SwapBuffers(w.device_context)
+				log.info("Glass Swap took", time.since(b))
 			}
 		}
 
-		win.DwmFlush()
+		// win.DwmFlush()
 		// for _, w in handle2win { win.SwapBuffers(w.device_context) }
 	}
 }
@@ -483,13 +502,12 @@ set_size :: proc(w: ^Window, size: [2]f32) {
 }
 
 set_title :: proc(w: ^Window, title: string) {
-	utf16title := win.utf8_to_utf16(title, context.allocator)
-	defer delete(utf16title)
-	win.SetWindowTextW(w.os_handle, raw_data(utf16title))
+	buf: [1024]u16
+	wtitle := win.utf8_to_wstring_buf(buf[:], title)
+	win.SetWindowTextW(w.os_handle, wtitle)
 }
 
 hide_cursor :: proc() { win.ShowCursor(false) }
 show_cursor :: proc() { win.ShowCursor(true) }
 set_cursor :: proc(pos: [2]f32) { win.SetCursorPos(i32(pos.x), i32(pos.y)) }
 close_window :: proc(w: ^Window) { win.DestroyWindow(w.os_handle) }
-
