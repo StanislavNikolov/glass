@@ -1,10 +1,10 @@
 package glass
 next_input_event_is_fake := false
 
-import "core:fmt"
+import "base:runtime"
+import "core:unicode/utf16"
 
 import win "core:sys/windows"
-import "base:runtime"
 import gl "vendor:OpenGL"
 
 @private _Window :: struct {
@@ -267,14 +267,35 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		w := handle2win[hwnd] or_else curr_window
 
 		down := msg == win.WM_KEYDOWN || msg == win.WM_SYSKEYDOWN
-		w.key_down[Key(wparam)] = down
-		if wparam == win.VK_SHIFT {
-			// Use MapVirutalKey to detect if left or right shift
-			mapped := win.MapVirtualKeyW(u32((lparam & 0x00ff0000) >> 16), win.MAPVK_VSC_TO_VK_EX)
-			w.key_down[Key(auto_cast mapped)] = down
+		scancode := u32((lparam >> 16) & 0xff)
+		vk := win.MapVirtualKeyW(scancode, win.MAPVK_VSC_TO_VK_EX)
+		w.key_down[Key(auto_cast vk)] = down
+
+		if w.on_text_event == nil { return 0 }
+
+		ch: rune
+		if down {
+			state: [256]win.BYTE
+			win.GetKeyboardState(&state[0])
+			buf: [4]u16
+			// 1<<2 = "don't change keyboard state" (Win10 1607+)
+			n := win.ToUnicode(u32(wparam), scancode, &state[0], &buf[0], len(buf), 1<<2)
+			switch {
+			case n == 1: ch = rune(buf[0])
+			case n == 2: ch = utf16.decode_surrogate_pair(rune(buf[0]), rune(buf[1]))
+				// n == 0: no character (F-keys, arrows, Shift…); n == -1: dead key
+			}
 		}
 
+		w.on_text_event(Text_Event{
+			language_rune = ch,
+			simple_key    = Key(auto_cast vk),
+			is_repeat     = (lparam >> 30) & 1 == 1,
+			down          = down,
+		})
+
 		return 0
+
 	case win.WM_SETFOCUS:
 		w := handle2win[hwnd]
 		if w != nil { w.focused = true }
@@ -470,9 +491,9 @@ run :: proc() {
 	for {
 		msg: win.MSG
 		for win.PeekMessageW(&msg, nil, 0, 0, win.PM_REMOVE) {
-            if msg.message == win.WM_QUIT { return }
-            win.DispatchMessageW(&msg)
-        }
+			if msg.message == win.WM_QUIT { return }
+			win.DispatchMessageW(&msg)
+		}
 		if len(handle2win) == 0 { break }
 
 		for _, w in handle2win {

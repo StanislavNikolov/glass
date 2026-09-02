@@ -18,14 +18,17 @@ Window :: struct {
 	theme: Theme,  // OS theme - light or dark.
 	focused: bool, // false if window is in the backgrond.
 
-	/* Inputs */
+	/* Simple inputs */
 	key_down: [256]bool,        // keys[.A] to get if 'A' is currently down
 	last_key_down: [256]bool,   // Copy of last frame's key_down.
 	key_press: [256]bool,       // keys[.A] is true only for a single frame.
 	pointer: ^Pointer,          // Primary pointer. Always valid. Use this if you just care about the basics.
+
+	/* Advanced inputs */
 	pointers: [dynamic]Pointer, // All pointers - mice, fingers, pens.
 	gamepads: [dynamic]Gamepad,
 	cursor_mode: CursorMode,
+	on_text_event: #type proc(Text_Event), // Called with more detailed kb events
 
 	position: [2]f32,
 	outer_position: [2]f32,
@@ -43,6 +46,13 @@ Gamepad :: struct {
 	dpad: [4]bool,
 	buttons: [4]bool,
 	triggers: [4]f32, // sholders, paddles, whatever you call them
+}
+
+Text_Event :: struct {
+	language_rune: rune, // Translated through the user's keyboard layout by the OS
+	simple_key:    Key,
+	is_repeat:     bool,
+	down:          bool,
 }
 
 Pointer :: struct {
