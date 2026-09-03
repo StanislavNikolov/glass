@@ -404,7 +404,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 				pointer.wheel[0 if msg == win.WM_POINTERWHEEL else 1] += f32(delta)
 			}
 		}
-	 	return 0
+		return 0
 
 	case win.WM_CLOSE: // User requested to close window
 		w := handle2win[hwnd] or_else curr_window
@@ -426,22 +426,22 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 }
 
 get_current_theme :: proc() -> Theme {
-    value, size: u32 = 0, size_of(u32)
-    result := win.RegGetValueW(
-        win.HKEY_CURRENT_USER,
-        win.L("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-        win.L("AppsUseLightTheme"),
-        win.RRF_RT_REG_DWORD,
-        nil,
-        &value,
-        &size
-    )
+	value, size: u32 = 0, size_of(u32)
+	result := win.RegGetValueW(
+		win.HKEY_CURRENT_USER,
+		win.L("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+		win.L("AppsUseLightTheme"),
+		win.RRF_RT_REG_DWORD,
+		nil,
+		&value,
+		&size
+	)
 
-    if u32(result) != win.ERROR_SUCCESS {
-        return .Light
-    }
+	if u32(result) != win.ERROR_SUCCESS {
+		return .Light
+	}
 
-    return .Dark if value == 0 else .Light
+	return .Dark if value == 0 else .Light
 }
 
 @private set_titlebar_theme :: proc(w: ^Window, theme: Theme) {
