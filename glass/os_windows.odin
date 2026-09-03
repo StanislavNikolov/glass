@@ -35,15 +35,19 @@ import gl "vendor:OpenGL"
 	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
 	assert(instance != nil, "Failed to fetch current instance")
 	class_name :: "window"
+	icon := win.LoadIconW(instance, transmute(cstring16)uintptr(1))
 
 	if window_class == 0 {
-		cls := win.WNDCLASSW {
-			lpfnWndProc = win_proc,
+		cls := win.WNDCLASSEXW {
+			cbSize        = size_of(win.WNDCLASSEXW),
+			hInstance     = instance,
+			lpfnWndProc   = win_proc,
 			lpszClassName = class_name,
-			hInstance = instance,
-			hCursor = win.LoadCursorA(nil, win.IDC_ARROW),
+			hCursor       = win.LoadCursorA(nil, win.IDC_ARROW),
+			hIcon         = icon,
+			hIconSm       = icon,
 		}
-		window_class = win.RegisterClassW(&cls)
+		window_class = win.RegisterClassExW(&cls)
 		assert(window_class != 0, "Class creation failed")
 
 		fake_window := win.CreateWindowW(class_name, win.L("fake"), 0, 0, 0, 1, 1, nil, nil, instance, nil)
@@ -153,9 +157,9 @@ import gl "vendor:OpenGL"
 win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
 	context = runtime.default_context()
 
-	// asd := time.now()
+	// begin := time.now()
 	// fmt.printfln("CALLED {} %d %d", win.msg(msg), wparam, lparam)
-	// defer if time.since(asd) > 200 * time.Microsecond { fmt.println(win.msg(msg), "took", time.since(asd)) }
+	// defer if time.since(begin) > 200 * time.Microsecond { fmt.println(win.msg(msg), "took", time.since(asd)) }
 
 	switch(msg) {
 	/* Here's how resizing windows in windows is supposed to work:
