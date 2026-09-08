@@ -3,6 +3,8 @@ next_input_event_is_fake := false
 
 import "base:runtime"
 import "core:unicode/utf16"
+import "core:time"
+import "core:thread"
 
 import win "core:sys/windows"
 import gl "vendor:OpenGL"
@@ -25,68 +27,99 @@ import gl "vendor:OpenGL"
 
 @private window_class: win.ATOM
 
+@private wgl_bootstrap :: proc() {
+	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
+	assert(instance != nil, "Failed to fetch current instance")
+	icon := win.LoadIconW(instance, transmute(cstring16)uintptr(1))
+
+	cls := win.WNDCLASSEXW {
+		cbSize        = size_of(win.WNDCLASSEXW),
+		hInstance     = instance,
+		lpfnWndProc   = win_proc,
+		lpszClassName = "window",
+		hCursor       = win.LoadCursorA(nil, win.IDC_ARROW),
+		hIcon         = icon,
+		hIconSm       = icon,
+	}
+	window_class = win.RegisterClassExW(&cls)
+	assert(window_class != 0, "Class creation failed")
+
+	fake_window := win.CreateWindowW("window", win.L("fake"), 0, 0, 0, 1, 1, nil, nil, instance, nil)
+	defer {
+		ok := win.DestroyWindow(fake_window)
+		assert(ok == true)
+	}
+
+	fake_dc := win.GetDC(fake_window)
+	defer win.ReleaseDC(fake_window, fake_dc)
+
+	pfd := win.PIXELFORMATDESCRIPTOR{
+		nSize = size_of(win.PIXELFORMATDESCRIPTOR),
+		nVersion = 1,
+		dwFlags = win.PFD_DRAW_TO_WINDOW | win.PFD_SUPPORT_OPENGL | win.PFD_DOUBLEBUFFER,
+		iPixelType = win.PFD_TYPE_RGBA,
+		cColorBits = 32,
+		cAlphaBits = 8,
+		cDepthBits = 24
+	}
+
+	pixel_format := win.ChoosePixelFormat(fake_dc, &pfd)
+	ok := win.SetPixelFormat(fake_dc, pixel_format, &pfd)
+	assert(ok == true, "Failed to set the pixel format")
+
+	fake_gl := win.wglCreateContext(fake_dc)
+	defer {
+		ok := win.wglDeleteContext(fake_gl)
+		assert(ok == true)
+	}
+
+	ok = win.wglMakeCurrent(fake_dc, fake_gl)
+	assert(ok == true)
+	defer {
+		ok := win.wglMakeCurrent(fake_dc, nil)
+		assert(ok == true)
+	}
+
+	win.gl_set_proc_address(&win.wglChoosePixelFormatARB, "wglChoosePixelFormatARB")
+	win.gl_set_proc_address(&win.wglCreateContextAttribsARB, "wglCreateContextAttribsARB")
+	win.gl_set_proc_address(&win.wglSwapIntervalEXT, "wglSwapIntervalEXT")
+}
+
+@private bootstrap_worker: ^thread.Thread
+
+@init
+start_bootstrap_worker :: proc "contextless" () {
+	context = runtime.default_context()
+	bootstrap_worker = thread.create_and_start(wgl_bootstrap)
+	thread.join(bootstrap_worker)
+	bootstrap_worker = nil
+}
+
 @private _create_window :: proc (w: ^Window, title: string, width, height: f32) {
 	win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
 	win.EnableMouseInPointer(true)
 
-	w_title := win.utf8_to_wstring_alloc(title, context.allocator)
-	defer delete(w_title)
-
-	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
-	assert(instance != nil, "Failed to fetch current instance")
-	class_name :: "window"
-	icon := win.LoadIconW(instance, transmute(cstring16)uintptr(1))
-
-	if window_class == 0 {
-		cls := win.WNDCLASSEXW {
-			cbSize        = size_of(win.WNDCLASSEXW),
-			hInstance     = instance,
-			lpfnWndProc   = win_proc,
-			lpszClassName = class_name,
-			hCursor       = win.LoadCursorA(nil, win.IDC_ARROW),
-			hIcon         = icon,
-			hIconSm       = icon,
-		}
-		window_class = win.RegisterClassExW(&cls)
-		assert(window_class != 0, "Class creation failed")
-
-		fake_window := win.CreateWindowW(class_name, win.L("fake"), 0, 0, 0, 1, 1, nil, nil, instance, nil)
-		defer assert(win.DestroyWindow(fake_window) == true)
-
-		fake_dc := win.GetDC(fake_window)
-		defer win.ReleaseDC(fake_window, fake_dc)
-
-		pfd := win.PIXELFORMATDESCRIPTOR{
-			nSize = size_of(win.PIXELFORMATDESCRIPTOR),
-			nVersion = 1,
-			dwFlags = win.PFD_DRAW_TO_WINDOW | win.PFD_SUPPORT_OPENGL | win.PFD_DOUBLEBUFFER,
-			iPixelType = win.PFD_TYPE_RGBA,
-			cColorBits = 32,
-			cAlphaBits = 8,
-			cDepthBits = 24
-		}
-		pixel_format := win.ChoosePixelFormat(fake_dc, &pfd)
-		assert(win.SetPixelFormat(fake_dc, pixel_format, &pfd) == true, "Failed to set the pixel format")
-
-		fake_gl := win.wglCreateContext(fake_dc)
-		defer assert(win.wglDeleteContext(fake_gl) == true)
-
-		assert(win.wglMakeCurrent(fake_dc, fake_gl) == true)
-		defer assert(win.wglMakeCurrent(fake_dc, nil) == true)
-
-		win.gl_set_proc_address(&win.wglChoosePixelFormatARB, "wglChoosePixelFormatARB")
-		win.gl_set_proc_address(&win.wglCreateContextAttribsARB, "wglCreateContextAttribsARB")
-		win.gl_set_proc_address(&win.wglSwapIntervalEXT, "wglSwapIntervalEXT")
-	}
+	if bootstrap_worker != nil do thread.join(bootstrap_worker)
+	assert(window_class != 0)
 
 	// HACK: Some events are sent before window creation is finished. That's
 	// why curr_window is set before calling win.CreateWindow
 	curr_window = w
-	w.os_handle = win.CreateWindowW(class_name,
-		w_title,
-		win.WS_OVERLAPPEDWINDOW | win.WS_VISIBLE | win.CS_OWNDC,
-		win.CW_USEDEFAULT, win.CW_USEDEFAULT, i32(width), i32(height),
-		nil, nil, instance, nil
+
+	tmp: [1024]u16
+	w_title := win.utf8_to_wstring_buf(tmp[:], title)
+	w.os_handle = win.CreateWindowW(
+		lpClassName = "window",
+		lpWindowName = w_title,
+		dwStyle = win.WS_OVERLAPPEDWINDOW | win.WS_VISIBLE | win.CS_OWNDC,
+		X = win.CW_USEDEFAULT,
+		Y = win.CW_USEDEFAULT, 
+		nWidth = i32(width),
+		nHeight = i32(height),
+		hWndParent = nil,
+		hMenu = nil,
+		hInstance = win.HINSTANCE(win.GetModuleHandleW(nil)),
+		lpParam = nil,
 	)
 	assert(w.os_handle != nil, "Window creation Failed")
 	w.device_context = win.GetDC(w.os_handle)
@@ -131,7 +164,8 @@ import gl "vendor:OpenGL"
 	assert(pixel_format != 0, "Failed to find a suitable pixel format")
 	pfd: win.PIXELFORMATDESCRIPTOR
 
-	assert(win.SetPixelFormat(w.device_context, pixel_format, &pfd) == true, "Failed to set the pixel format")
+	ok = win.SetPixelFormat(w.device_context, pixel_format, &pfd)
+	assert(ok == true, "Failed to set the pixel format")
 
 	context_attribs : []i32 = {
         win.WGL_CONTEXT_MAJOR_VERSION_ARB, 4,
@@ -145,8 +179,6 @@ import gl "vendor:OpenGL"
 	gl.load_up_to(4, 1, win.gl_set_proc_address)
 	win.wglSwapIntervalEXT(1) // TODO this or DWMFlus?!
 	// win.wglSwapIntervalEXT(0)
-
-	log.info(gl.GetString(gl.VERSION))
 
 	if w.setup != nil {
 		w.setup()
@@ -489,8 +521,6 @@ get_current_theme :: proc() -> Theme {
 	//win.ShowCursor(false)
 }
 
-import "core:time"
-import "core:log"
 run :: proc() {
 	for {
 		msg: win.MSG
@@ -508,7 +538,7 @@ run :: proc() {
 			if rendered {
 				b := time.now()
 				win.SwapBuffers(w.device_context)
-				log.info("Glass Swap took", time.since(b))
+				// log.info("Glass Swap took", time.since(b))
 			}
 		}
 
