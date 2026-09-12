@@ -437,7 +437,7 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 		delta := i16(wparam>>16)
 		for &pointer in w.pointers {
 			if pointer.id == pointerid {
-				pointer.wheel[0 if msg == win.WM_POINTERWHEEL else 1] += f32(delta)
+				pointer.wheel[1 if msg == win.WM_POINTERWHEEL else 0] += f32(delta)
 			}
 		}
 		return 0
@@ -530,16 +530,22 @@ run :: proc() {
 		}
 		if len(handle2win) == 0 { break }
 
+		any_rendered := false
 		for _, w in handle2win {
 			curr_window = w
 			win.wglMakeCurrent(w.device_context, w.gl_context)
 			gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
-			rendered := render()
-			if rendered {
-				b := time.now()
+			if render() {
 				win.SwapBuffers(w.device_context)
-				// log.info("Glass Swap took", time.since(b))
+				any_rendered = true
 			}
+		}
+
+		// No window drew anything, so nothing is pacing this loop. Sleep until a message
+		// arrives or a short tick passes instead of spinning. The tick is what lets a window
+		// redraw on its own schedule (a blinking cursor, an animation) without a timer API.
+		if !any_rendered {
+			win.MsgWaitForMultipleObjects(0, nil, false, 50, win.QS_ALLINPUT)
 		}
 
 		// win.DwmFlush()
