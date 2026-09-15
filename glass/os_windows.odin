@@ -3,7 +3,6 @@ next_input_event_is_fake := false
 
 import "base:runtime"
 import "core:unicode/utf16"
-import "core:time"
 import "core:thread"
 
 import win "core:sys/windows"
@@ -143,8 +142,8 @@ start_bootstrap_worker :: proc "contextless" () {
 		win.WGL_PIXEL_TYPE_ARB,     win.WGL_TYPE_RGBA_ARB,
 		win.WGL_COLOR_BITS_ARB,     24,
 		win.WGL_ALPHA_BITS_ARB,     8,
-		win.WGL_DEPTH_BITS_ARB,     24,
-		win.WGL_STENCIL_BITS_ARB,   8,
+		win.WGL_DEPTH_BITS_ARB,     depth_bits,
+		win.WGL_STENCIL_BITS_ARB,   stencil_bits,
 		win.WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB, 1,
 
 		// win.WGL_SAMPLES_ARB,        4,

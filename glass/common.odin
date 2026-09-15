@@ -161,6 +161,14 @@ Key :: enum u8 {
 // share the same render proc.
 curr_window: ^Window
 
+/*
+A depth24+stencil8 buffer is another 4 bytes per pixel of swapchain on top of
+the colour buffers, which a 2D-only program never reads. Set them to 0 before
+create_window to save on memory.
+*/
+depth_bits:   i32 = 24
+stencil_bits: i32 = 8
+
 create_window :: proc(
 	setup: #type proc(),
 	on_render: #type proc() -> bool,
