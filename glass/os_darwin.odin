@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import "core:dynlib"
+import "core:unicode/utf8"
 import NS "core:sys/darwin/Foundation"
 import CV "vendor:darwin/CoreVideo"
 import gl "vendor:OpenGL"
@@ -156,97 +157,116 @@ macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsi
     return cast(bool)true
 }
 
-macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthat: rawptr, event: ^NS.Event) {
-    context = runtime.default_context()
+// macOS virtual key codes are positional: they name a physical key on an ANSI
+// board, not the character it produces, so this table is layout-independent in
+// the same way MapVirtualKey(VSC_TO_VK_EX) is on Windows. Codes left at 0 have
+// no Key for them: the keypad, the ISO section key, fn, F13-F20, and
+// home/end/page up/page down, which the Key enum does not have at all.
+@(private="file")
+keycode_to_key := [128]Key{
+	 0 = .A,   1 = .S,   2 = .D,   3 = .F,   4 = .H,   5 = .G,   6 = .Z,   7 = .X,
+	 8 = .C,   9 = .V,  11 = .B,  12 = .Q,  13 = .W,  14 = .E,  15 = .R,  16 = .Y,
+	17 = .T,  31 = .O,  32 = .U,  34 = .I,  35 = .P,  37 = .L,  38 = .J,  40 = .K,
+	45 = .N,  46 = .M,
 
+	18 = .num1, 19 = .num2, 20 = .num3, 21 = .num4, 22 = .num6,
+	23 = .num5, 25 = .num9, 26 = .num7, 28 = .num8, 29 = .num0,
+
+	24 = .equals,        27 = .minus,      30 = .right_bracket, 33 = .left_bracket,
+	39 = .quote,         41 = .semicolon,  42 = .back_slash,    43 = .comma,
+	44 = .forward_slash, 47 = .dot,        50 = .apostrophe, // 50 is grave, like VK_OEM_3
+
+	36 = .enter, 48 = .tab,       49 = .space, 51 = .backspace,
+	53 = .escape, 76 = .enter, // 76 is the keypad enter
+	114 = .insert,   // Help, which sits where Insert does on a PC board
+	117 = .delete,   // forward delete
+
+	123 = .arrow_left, 124 = .arrow_right, 125 = .arrow_down, 126 = .arrow_up,
+
+	// flagsChanged: carries the real up/down state for these; the codes only
+	// say which physical key moved.
+	54 = .right_windows_key, 55 = .left_windows_key, 56 = .left_shift,
+	57 = .capslock,          58 = .left_alt,         59 = .left_control,
+	60 = .right_shift,       61 = .right_alt,        62 = .right_control,
+
+	122 = .f1,  120 = .f2,  99 = .f3, 118 = .f4,  96 = .f5,  97 = .f6,
+	 98 = .f7,  100 = .f8, 101 = .f9, 109 = .f10, 103 = .f11, 111 = .f12,
+}
+
+// Registered for keyDown:, keyUp: and flagsChanged:, all of which are "v@:@":
+// self, _cmd, the event. Note _cmd is ^objc_selector, not objc_selector --
+// the latter is an empty struct, so by value it is zero-sized and takes no
+// register at all, which silently shifts every argument after it.
+macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) {
+	context = runtime.default_context()
 	for view, &window in view2window {
 		if view != self { continue }
 		curr_window = window
 	}
-
-	keycode := event->keyCode()
-	glass_key: Key
-	switch keycode { // ??!
-		case  0: glass_key = .A
-		case  1: glass_key = .S
-		case  2: glass_key = .D
-		case  3: glass_key = .F
-		case  4: glass_key = .H
-		case  5: glass_key = .G
-		case  6: glass_key = .Z
-		case  7: glass_key = .X
-		case  8: glass_key = .C
-		case  9: glass_key = .V
-		case 11: glass_key = .B
-		case 12: glass_key = .Q
-		case 13: glass_key = .W
-		case 14: glass_key = .E
-		case 15: glass_key = .R
-		case 16: glass_key = .Y
-		case 17: glass_key = .T
-		case 18: glass_key = .num1
-		case 19: glass_key = .num2
-		case 20: glass_key = .num3
-		case 21: glass_key = .num4
-		case 22: glass_key = .num6
-		case 23: glass_key = .num5
-		case 25: glass_key = .num9
-		case 26: glass_key = .num7
-		case 27: glass_key = .minus
-		case 24: glass_key = .equals
-		case 28: glass_key = .num8
-		case 29: glass_key = .num0
-		case 30: glass_key = .right_bracket
-		case 31: glass_key = .O
-		case 32: glass_key = .U
-		case 33: glass_key = .left_bracket
-		case 34: glass_key = .I
-		case 35: glass_key = .P
-		case 36: glass_key = .enter
-		case 37: glass_key = .L
-		case 38: glass_key = .J
-		case 39: glass_key = .quote
-		case 40: glass_key = .K
-		case 41: glass_key = .semicolon
-		case 42: glass_key = .back_slash
-		case 43: glass_key = .comma
-		case 47: glass_key = .dot
-		case 44: glass_key = .forward_slash
-		case 45: glass_key = .N
-		case 46: glass_key = .M
-		case 48: glass_key = .tab
-		case 49: glass_key = .space
-		case 50: glass_key = .apostrophe
-		case 51: glass_key = .backspace
-		case 53: glass_key = .escape
-		case 123: glass_key = .arrow_left
-		case 124: glass_key = .arrow_right
-		case 125: glass_key = .arrow_down
-		case 126: glass_key = .arrow_up
-	}
+	w := curr_window
 
 	type := event->type()
 
-	if type == .KeyDown { curr_window.key_down[glass_key] = true }
-	if type == .KeyUp   { curr_window.key_down[glass_key] = false }
 	if type == .FlagsChanged {
+		// Bits 0-6 and 13 are the device-dependent masks, the only ones that
+		// tell the two sides apart. The documented NSEventModifierFlag values
+		// start at bit 16 and are side-agnostic.
 		flags := transmute(uint)event->modifierFlags()
-		curr_window.key_down[Key.left_control]      = (flags >> 0) & 1 != 0 || (flags >> 13) & 1 != 0 // ??!
-		curr_window.key_down[Key.left_shift]        = (flags >> 1) & 1 != 0
-		curr_window.key_down[Key.right_shift]       = (flags >> 2) & 1 != 0
-		curr_window.key_down[Key.left_windows_key]  = (flags >> 3) & 1 != 0
-		curr_window.key_down[Key.right_windows_key] = (flags >> 4) & 1 != 0
-		curr_window.key_down[Key.left_alt]          = (flags >> 5) & 1 != 0
-		curr_window.key_down[Key.right_alt]         = (flags >> 6) & 1 != 0
+		w.key_down[Key.left_control]      = (flags >>  0) & 1 != 0
+		w.key_down[Key.left_shift]        = (flags >>  1) & 1 != 0
+		w.key_down[Key.right_shift]       = (flags >>  2) & 1 != 0
+		w.key_down[Key.left_windows_key]  = (flags >>  3) & 1 != 0
+		w.key_down[Key.right_windows_key] = (flags >>  4) & 1 != 0
+		w.key_down[Key.left_alt]          = (flags >>  5) & 1 != 0
+		w.key_down[Key.right_alt]         = (flags >>  6) & 1 != 0
+		w.key_down[Key.right_control]     = (flags >> 13) & 1 != 0
+		w.key_down[Key.capslock]          = (flags >> 16) & 1 != 0
 
-		curr_window.key_down[Key.control]     = curr_window.key_down[Key.left_control]     || curr_window.key_down[Key.right_control]
-		curr_window.key_down[Key.shift]       = curr_window.key_down[Key.left_shift]       || curr_window.key_down[Key.right_shift]
-		curr_window.key_down[Key.windows_key] = curr_window.key_down[Key.left_windows_key] || curr_window.key_down[Key.right_windows_key]
-		curr_window.key_down[Key.alt]         = curr_window.key_down[Key.left_alt]         || curr_window.key_down[Key.right_alt]
+		w.key_down[Key.control]     = w.key_down[Key.left_control]     || w.key_down[Key.right_control]
+		w.key_down[Key.shift]       = w.key_down[Key.left_shift]       || w.key_down[Key.right_shift]
+		w.key_down[Key.windows_key] = w.key_down[Key.left_windows_key] || w.key_down[Key.right_windows_key]
+		w.key_down[Key.alt]         = w.key_down[Key.left_alt]         || w.key_down[Key.right_alt]
+		return
 	}
+
+	down := type == .KeyDown
+	key := keycode_to_key[event->keyCode() & 0x7f]
+	w.key_down[key] = down
+
+	if w.on_text_event == nil { return }
+
+	ch: rune
+	if down {
+		// characters() is what this key types under the user's layout, with
+		// Control already folded into a control character (^A -> 1, ^S -> 19),
+		// which is what ToUnicode hands us on Windows. Arrows, F-keys and the
+		// rest come back as private-use code points instead of "no character",
+		// so those fold back to 0 to match Windows' n == 0.
+		if s := event->characters(); s != nil {
+			if str := s->odinString(); len(str) > 0 {
+				r, _ := utf8.decode_rune_in_string(str)
+				switch {
+				// Arrows, F-keys, home/end, forward delete.
+				case r >= 0xF700 && r <= 0xF8FF: ch = 0
+				// Cocoa sends DEL for the backspace key, ToUnicode sends BS.
+				case r == 0x7f: ch = '\b'
+				// The keypad's enter, which Windows reports as a plain Return.
+				case r == 0x03: ch = '\r'
+				case: ch = r
+				}
+			}
+		}
+	}
+
+	w.on_text_event(Text_Event{
+		language_rune = ch,
+		simple_key    = key,
+		is_repeat     = bool(event->isARepeat()),
+		down          = down,
+	})
 }
 
-macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, whatisthis: rawptr, event: ^NS.Event) {
+macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) {
 	for view, &window in view2window {
 		if view != self { continue }
 		curr_window = window
@@ -391,6 +411,10 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 
 	w.os_window->setContentView(auto_cast w.glView)
 	w.os_window->makeKeyAndOrderFront(nil)
+	// A window's first responder defaults to the window itself, which drops
+	// keyDown: on the floor (and beeps). acceptsFirstResponder only says the
+	// view is willing; someone still has to hand it over.
+	w.os_window->makeFirstResponder(auto_cast w.glView)
 
 	w.os_window->setOpaque(true)
 	// w.os_window->setOpaque(false)
