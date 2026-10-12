@@ -282,7 +282,12 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.obj
 			curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
 			curr_window.pointer.dpos = {f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
 		case .ScrollWheel:
-			curr_window.pointer.wheel = {f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
+			delta := [2]f32{f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
+			if event->hasPreciseScrollingDeltas() {
+				curr_window.pointer.scroll_pixels += delta * curr_window.scale
+			} else {
+				curr_window.pointer.scroll_lines += delta
+			}
 	}
 
 }

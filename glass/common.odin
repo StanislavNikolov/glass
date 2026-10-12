@@ -61,7 +61,9 @@ Pointer :: struct {
 	pos: [2]f32,
 	dpos: [2]f32, // position change since last render
 	buttons: [5]bool,
-	wheel: [2]f32, // wheel delta in pixels
+	// Accumulated since the last render; positive scrolls toward left/up.
+	scroll_pixels: [2]f32, // Precise deltas in the same pixels as pos and size.
+	scroll_lines:  [2]f32, // Horizontal columns / vertical rows; may be fractional.
 	tilt: [2]f32,
 	pressure: f32,
 	down: bool, // if false, then the pointer is hovering.
@@ -215,7 +217,8 @@ set_cursor_mode :: proc (w: ^Window, mode: CursorMode) {
 	curr_window.last_render = call_time
 	for &p in curr_window.pointers {
 		p.dpos = 0
-		p.wheel = 0
+		p.scroll_pixels = 0
+		p.scroll_lines = 0
 	}
 	return rendered
 }

@@ -433,12 +433,24 @@ win_proc :: proc "stdcall" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, l
 	case win.WM_POINTERWHEEL, win.WM_POINTERHWHEEL:
 		w := handle2win[hwnd] or_else curr_window
 		pointerid := u32(wparam & 0xffff)
-		delta := i16(wparam>>16)
+		vertical := msg == win.WM_POINTERWHEEL
+		action: win.UINT = win.SPI_GETWHEELSCROLLLINES if vertical else win.SPI_GETWHEELSCROLLCHARS
+		units: win.UINT = 3
+		if !win.SystemParametersInfoW(action, 0, &units, 0) do units = 3
+		// Glass exposes pixels and lines only; use three lines for page scrolling.
+		if units == win.WHEEL_PAGESCROLL do units = 3
+		// Keep fractional wheel ticks, including high-resolution touchpad input.
+		delta := f32(win.GET_WHEEL_DELTA_WPARAM(wparam)) / f32(win.WHEEL_DELTA)
+		// Windows horizontal wheel deltas are positive toward the right.
+		if !vertical do delta = -delta
+		p := w.pointer // A wheel event can arrive before the first pointer update.
 		for &pointer in w.pointers {
 			if pointer.id == pointerid {
-				pointer.wheel[1 if msg == win.WM_POINTERWHEEL else 0] += f32(delta)
+				p = &pointer
+				break
 			}
 		}
+		p.scroll_lines[1 if vertical else 0] += delta * f32(units)
 		return 0
 
 	case win.WM_CLOSE: // User requested to close window
