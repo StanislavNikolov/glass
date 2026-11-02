@@ -5,7 +5,8 @@ import "base:runtime"
 import "core:strings"
 import "core:dynlib"
 import "core:unicode/utf8"
-import NS "core:sys/darwin/Foundation"
+import NS "vendor:darwin/AppKit"
+import ObjC "core:sys/darwin/ObjectiveC"
 import CV "vendor:darwin/CoreVideo"
 import gl "vendor:OpenGL"
 
@@ -79,7 +80,7 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 	winframe := w.os_window->frame()
 	viewframe := intrinsics.objc_send(NS.Rect, w.glView, "frame")
 	w.position.x = f32(winframe.origin.x) * w.scale
-	w.position.y = f32(sframe.height - winframe.origin.y - viewframe.size.height) * w.scale
+	w.position.y = f32(sframe.size.height - winframe.origin.y - viewframe.size.height) * w.scale
 	w.size.x = f32(viewframe.size.width) * w.scale
 	w.size.y = f32(viewframe.size.height) * w.scale
 	w.outer_size.x = f32(winframe.size.width) * w.scale
@@ -329,27 +330,27 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		// NS.Application_setActivationPolicy(app, .Regular)
 
 		// Create a new class derived from NSOpenGLView.
-		GlViewClass = NS.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyDown:"), auto_cast macos_cb_key, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("flagsChanged:"), auto_cast macos_cb_key, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("keyUp:"), auto_cast macos_cb_key, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDown:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("rightMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseUp:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("rightMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("showMenu"), auto_cast macos_cb_show_menu, "v@:")
-		NS.class_addMethod(GlViewClass, NS.sel_registerName("menuItemSelected:"), auto_cast macos_cb_menu_item, "v@:@")
-		NS.objc_registerClassPair(GlViewClass)
+		GlViewClass = ObjC.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("keyDown:"), auto_cast macos_cb_key, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("flagsChanged:"), auto_cast macos_cb_key, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("keyUp:"), auto_cast macos_cb_key, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("rightMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("otherMouseDown:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("rightMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("showMenu"), auto_cast macos_cb_show_menu, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("menuItemSelected:"), auto_cast macos_cb_menu_item, "v@:@")
+		ObjC.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
 			NS.WindowDelegateTemplate {
@@ -369,13 +370,13 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		CV.DisplayLinkStart(display_link)
 
 		// delegate_class := NS.objc_lookUpClass("glassdelegate")
-		// NS.class_addMethod(delegate_class, NS.sel_registerName("timerFired:"), auto_cast macos_timer_cb, "v@:@")
+		// ObjC.class_addMethod(delegate_class, ObjC.sel_registerName("timerFired:"), auto_cast macos_timer_cb, "v@:@")
 		// timer := intrinsics.objc_send(^NS.Object,
 		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSTimer"),
 		// 	"timerWithTimeInterval:target:selector:userInfo:repeats:",
 		// 	cast(f64)(0.001),
 		// 	cast(^NS.Object)delegate,
-		// 	NS.sel_registerName("timerFired:"),
+		// 	ObjC.sel_registerName("timerFired:"),
 		// 	cast(^NS.Object)nil,
 		// 	cast(bool)true,
 		// )
@@ -383,7 +384,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSRunLoop"),
 		// 	"currentRunLoop",
 		// )
-		// mode := NS.String_alloc()->initWithOdinString("kCFRunLoopCommonModes")
+		// mode := NS.String.alloc()->initWithOdinString("kCFRunLoopCommonModes")
 		// intrinsics.objc_send(nil, run_loop, "addTimer:forMode:", timer, mode)
 
 		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
@@ -391,7 +392,7 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		dynlib.unload_library(opengl_lib)
 	}
 
-	w.os_window = NS.Window_alloc()
+	w.os_window = NS.Window.alloc()
 	width, height := width, height
 	if width == 0 { width = 1280 }
 	if height == 0 { height = 720 }
@@ -468,7 +469,7 @@ run :: proc() {
 }
 
 set_position :: proc(w: ^Window, pos: [2]f32) {
-	origin := NS.Rect{
+	origin := NS.Point{
 		x = NS.Float(pos.x),
 		y = NS.Float(pos.y),
 	}
@@ -478,16 +479,20 @@ set_position :: proc(w: ^Window, pos: [2]f32) {
 set_size :: proc(w: ^Window, size: [2]f32) {
 	update_window_size_and_position(w)
 	frame := NS.Rect{
-		x = NS.Float(w.position.x),
-		y = NS.Float(w.position.y),
-		width = NS.Float(size.x / w.scale),
-		height = NS.Float((size.y + w.titlebar.y) / w.scale),
+		origin = {
+			x = NS.Float(w.position.x),
+			y = NS.Float(w.position.y),
+		},
+		size = {
+			width = NS.Float(size.x / w.scale),
+			height = NS.Float((size.y + w.titlebar.y) / w.scale),
+		},
 	}
 	w.os_window->setFrame(frame, false)
 }
 
 set_title :: proc(w: ^Window, title: string) {
-	s := NS.String_alloc()
+	s := NS.String.alloc()
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
 	s->release()
@@ -498,14 +503,14 @@ set_title :: proc(w: ^Window, title: string) {
 // item, its index into items shows up in w.menu_choice on a later render.
 popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
 	if w.menu != nil { w.menu->release() }
-	w.menu = NS.Menu_alloc()->init()
+	w.menu = NS.Menu.alloc()->init()
 	for title, i in items {
 		if title == "" {
 			w.menu->addItem(NS.MenuItem_separatorItem())
 			continue
 		}
-		s := NS.String_alloc()->initWithOdinString(title)
-		item := NS.MenuItem_alloc()->initWithTitle(s, intrinsics.objc_find_selector("menuItemSelected:"), NS.AT(""))
+		s := NS.String.alloc()->initWithOdinString(title)
+		item := NS.MenuItem.alloc()->initWithTitle(s, intrinsics.objc_find_selector("menuItemSelected:"), NS.AT(""))
 		s->release()
 		// autoenablesItems greys out any item whose target can't answer its action.
 		item->setTarget(auto_cast w.glView)
