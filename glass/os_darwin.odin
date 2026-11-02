@@ -30,6 +30,8 @@ _Window :: struct {
 	os_window: ^NS.Window,
 	glView: ^CustomOpenGLView,
 	glContext: ^NS.Object,
+	menu: ^NS.Menu, // Built by popup_menu, waiting for macos_cb_show_menu
+	menu_at: NS.Point,
 }
 
 // Global state
@@ -292,6 +294,29 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.obj
 
 }
 
+// Showing a menu runs AppKit's own event loop until it closes. popup_menu is
+// called from on_render, i.e. from inside drawRect:, so it only builds the
+// menu and leaves this to run it on the next run loop pass, once drawing is done.
+macos_cb_show_menu :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) {
+	w := view2window[self]
+	menu := w.menu
+	if menu == nil { return } // popup_menu was called more than once in a frame
+	w.menu = nil
+	// The menu's event loop is about to swallow the mouse-up that would clear
+	// these, which would leave the button that opened it stuck down. Clearing
+	// after popUp returns is too late: we keep rendering while the menu is open,
+	// and the chosen item's action can reach on_render before popUp returns.
+	w.pointer.buttons = {}
+	menu->popUpMenuPositioningItem(nil, w.menu_at, auto_cast w.glView)
+	menu->release()
+}
+
+macos_cb_menu_item :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, item: ^NS.MenuItem) {
+	w := view2window[self]
+	w.menu_choice = int(item->tag())
+	intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
+}
+
 opengl_lib: dynlib.Library
 set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
 	ptr^ = dynlib.symbol_address(opengl_lib, string(name))
@@ -322,6 +347,8 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
 		NS.class_addMethod(GlViewClass, NS.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("showMenu"), auto_cast macos_cb_show_menu, "v@:")
+		NS.class_addMethod(GlViewClass, NS.sel_registerName("menuItemSelected:"), auto_cast macos_cb_menu_item, "v@:@")
 		NS.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
@@ -464,6 +491,32 @@ set_title :: proc(w: ^Window, title: string) {
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
 	s->release()
+}
+
+// Shows a native context menu with its top-left corner at pos, in the same
+// pixels as pointer.pos. An empty string is a separator. If the user picks an
+// item, its index into items shows up in w.menu_choice on a later render.
+popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
+	if w.menu != nil { w.menu->release() }
+	w.menu = NS.Menu_alloc()->init()
+	for title, i in items {
+		if title == "" {
+			w.menu->addItem(NS.MenuItem_separatorItem())
+			continue
+		}
+		s := NS.String_alloc()->initWithOdinString(title)
+		item := NS.MenuItem_alloc()->initWithTitle(s, intrinsics.objc_find_selector("menuItemSelected:"), NS.AT(""))
+		s->release()
+		// autoenablesItems greys out any item whose target can't answer its action.
+		item->setTarget(auto_cast w.glView)
+		item->setTag(NS.Integer(i))
+		w.menu->addItem(item)
+		item->release()
+	}
+	// NSOpenGLView isn't flipped: points, measured up from the bottom.
+	w.menu_at = {NS.Float(pos.x / w.scale), NS.Float((w.size.y - pos.y) / w.scale)}
+	intrinsics.objc_send(nil, w.glView, "performSelector:withObject:afterDelay:",
+		intrinsics.objc_find_selector("showMenu"), cast(^NS.Object)nil, cast(NS.TimeInterval)0)
 }
 
 hide_cursor :: proc() {

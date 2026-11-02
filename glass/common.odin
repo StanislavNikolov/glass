@@ -29,6 +29,7 @@ Window :: struct {
 	gamepads: [dynamic]Gamepad,
 	cursor_mode: CursorMode,
 	on_text_event: #type proc(Text_Event), // Called with more detailed kb events
+	menu_choice: Maybe(int), // Index into popup_menu's items, set for the one render after the user picks one
 
 	position: [2]f32,
 	outer_position: [2]f32,
@@ -215,6 +216,7 @@ set_cursor_mode :: proc (w: ^Window, mode: CursorMode) {
 	}
 	curr_window.last_key_down = curr_window.key_down
 	curr_window.last_render = call_time
+	curr_window.menu_choice = nil
 	for &p in curr_window.pointers {
 		p.dpos = 0
 		p.scroll_pixels = 0
