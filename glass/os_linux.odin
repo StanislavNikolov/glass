@@ -276,7 +276,10 @@ egl_display: egl.Display
 windows: [dynamic]^Window
 
 
-create_window :: proc (title: string, width, height: f32) -> ^Window {
+@(private)
+_create_window :: proc (w: ^Window) {
+	width, height := w.options.size.x, w.options.size.y
+	if width == 0 { width, height = 1280, 720 }
 	if display_connect == nil {
 		init_wayland_bullshit()
 	}
@@ -298,7 +301,6 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 		egl_display = egl.GetDisplay(cast(egl.NativeDisplayType)display)
 	}
 
-	w := new(Window)
 	append(&windows, w)
 
     w.surface = proxy_marshal_constructor(compositor, 0/*CREATE_SURFACE*/, wl_surface_interface, nil)
@@ -327,8 +329,8 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 		egl.GREEN_SIZE, 8,
 		egl.BLUE_SIZE, 8,
 		egl.ALPHA_SIZE, 8,
-		egl.STENCIL_SIZE, 8,
-		egl.DEPTH_SIZE, 24,
+		egl.STENCIL_SIZE, w.options.stencil_bits,
+		egl.DEPTH_SIZE, w.options.depth_bits,
 		egl.COLOR_BUFFER_TYPE, egl.RGB_BUFFER,
 		egl.NONE
 	};
@@ -344,24 +346,49 @@ create_window :: proc (title: string, width, height: f32) -> ^Window {
 
 	gl.load_up_to(4, 1, auto_cast egl_set_proc_address)
 
-	return w
 }
 
-configured := false
-cnt := 0
-run :: proc() {
-	fmt.println("looping")
-	// assert(egl.MakeCurrent(egl_display, w.egl_surface, w.egl_surface, w.egl_context) == true)
+/*
+The Wayland backend opens a window and draws; it has no input yet, so it
+renders every time the compositor has something to say. Everything below
+the loop is still to be written.
+*/
+@(private)
+_run :: proc() {
 	for w in windows {
-		w.setup()
+		curr_window = w
+		if w.setup != nil { w.setup() }
 	}
 
 	for display_dispatch(display) != -1 {
 		for w in windows {
-			if w.on_render == nil { continue }
+			curr_window = w
 			gl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
-			w.on_render()
-			egl.SwapBuffers(egl_display, w.egl_surface)
+			if render() { egl.SwapBuffers(egl_display, w.egl_surface) }
 		}
 	}
+}
+
+@(private) _wake    :: proc "contextless" (w: ^Window) {}
+@(private) _wake_at :: proc(w: ^Window, after_seconds: f32) {}
+@(private) _apply_cursor :: proc(w: ^Window) {}
+@(private) _set_title :: proc(w: ^Window, title: string) {}
+@(private) _set_size :: proc(w: ^Window, size: [2]f32) {}
+@(private) _set_position :: proc(w: ^Window, pos: [2]f32) {}
+@(private) _set_pointer_position :: proc(w: ^Window, pos: [2]f32) {}
+@(private) _popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {}
+@(private) _close_window :: proc(w: ^Window) {}
+
+// Until the data device protocol is wired up, copy and paste work within the process.
+@(private) process_clipboard: [dynamic]u8
+@(private)
+_clipboard_set :: proc(text: string) {
+	clear(&process_clipboard)
+	append(&process_clipboard, ..transmute([]u8)text)
+}
+@(private)
+_clipboard_get :: proc(allocator: runtime.Allocator) -> string {
+	b := make([]u8, len(process_clipboard), allocator)
+	copy(b, process_clipboard[:])
+	return string(b)
 }

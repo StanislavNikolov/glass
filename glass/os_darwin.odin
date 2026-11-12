@@ -4,21 +4,15 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import "core:dynlib"
-import "core:unicode/utf8"
 import NS "vendor:darwin/AppKit"
 import ObjC "core:sys/darwin/ObjectiveC"
-import CV "vendor:darwin/CoreVideo"
 import gl "vendor:OpenGL"
 
 foreign import CG "system:CoreGraphics.framework"
 @(link_prefix="CG")
 foreign CG {
-	DisplayHideCursor :: proc(display: u32) -> i32 ---
-	DisplayShowCursor :: proc(display: u32) -> i32 ---
 	WarpMouseCursorPosition :: proc(new_position: NS.Point) -> i32 ---
 	AssociateMouseAndMouseCursorPosition :: proc(connected: b32) -> i32 ---
-	MainDisplayID :: proc() -> u32 ---
-	DisplayBounds :: proc(display: u32) -> NS.Rect ---
 }
 
 @(objc_class="NSOpenGLPixelFormat")
@@ -31,8 +25,12 @@ _Window :: struct {
 	os_window: ^NS.Window,
 	glView: ^CustomOpenGLView,
 	glContext: ^NS.Object,
+	link: ^NS.Object,    // CADisplayLink from the view: ticks on the main thread at the refresh rate of the window's screen
+	link_running: bool,
 	menu: ^NS.Menu, // Built by popup_menu, waiting for macos_cb_show_menu
 	menu_at: NS.Point,
+	cursor_hidden: bool, // NSCursor hide/unhide must be balanced
+	marked_text: bool,   // an input method is composing
 }
 
 // Global state
@@ -46,8 +44,49 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 	intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
 	if (render()) {
 		intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
-		// CGLFlushDrawable(cgl_ctx)
 	}
+}
+
+/*
+Each window has a display link that only runs while the window wants frames.
+An event after an idle period draws right away rather than at the next
+refresh, and starts the link; the link then draws once per refresh for as
+long as a frame is still wanted, and pauses itself when one is not.
+*/
+@(private)
+_wake :: proc "contextless" (w: ^Window) {
+	if w.link_running || w.link == nil { return }
+	intrinsics.objc_send(nil, w.glView, "setNeedsDisplay:", cast(bool)true)
+	intrinsics.objc_send(nil, w.link, "setPaused:", cast(bool)false)
+	w.link_running = true
+}
+
+// The display link's tick, on the main thread.
+macos_cb_tick :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, link: ^NS.Object) {
+	w := view2window[self]
+	if w == nil { return }
+	if w.frame_wanted {
+		intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
+	} else {
+		intrinsics.objc_send(nil, link, "setPaused:", cast(bool)true)
+		w.link_running = false
+	}
+}
+
+@(private)
+_wake_at :: proc(w: ^Window, after_seconds: f32) {
+	// One pending timer per window: the earlier request replaces the later.
+	intrinsics.objc_send(nil, ns_class("NSObject"), "cancelPreviousPerformRequestsWithTarget:selector:object:",
+		cast(^NS.Object)w.glView, intrinsics.objc_find_selector("glassWake"), cast(^NS.Object)nil)
+	intrinsics.objc_send(nil, w.glView, "performSelector:withObject:afterDelay:",
+		intrinsics.objc_find_selector("glassWake"), cast(^NS.Object)nil, cast(NS.TimeInterval)after_seconds)
+}
+
+macos_cb_wake :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) {
+	w := view2window[self]
+	if w == nil { return }
+	w.wake_at = {}
+	want_frame(w)
 }
 
 update_window_size_and_position :: proc "contextless" (w: ^Window) {
@@ -87,33 +126,76 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 	w.outer_size.y = f32(winframe.size.height) * w.scale
 	w.titlebar.x = w.outer_size.x
 	w.titlebar.y = w.outer_size.y - w.size.y
+	w.window_controls = 0
+	if w.options.unified_titlebar {
+		// The title bar is still there, drawn over the top of the view.
+		layout := intrinsics.objc_send(NS.Rect, w.os_window, "contentLayoutRect")
+		w.titlebar.y = f32(winframe.size.height - layout.size.height) * w.scale
+		close := intrinsics.objc_send(^NS.Object, w.os_window, "standardWindowButton:", NS.UInteger(0))
+		zoom  := intrinsics.objc_send(^NS.Object, w.os_window, "standardWindowButton:", NS.UInteger(2))
+		if close != nil && zoom != nil {
+			in_window :: proc "contextless" (v: ^NS.Object) -> NS.Rect {
+				return intrinsics.objc_send(NS.Rect, v, "convertRect:toView:", intrinsics.objc_send(NS.Rect, v, "bounds"), cast(^NS.Object)nil)
+			}
+			c, z := in_window(close), in_window(zoom)
+			w.window_controls = [4]f32{
+				f32(c.origin.x),
+				f32(winframe.size.height - c.origin.y - c.size.height),
+				f32(z.origin.x + z.size.width - c.origin.x),
+				f32(c.size.height),
+			} * w.scale
+		}
+	}
+}
+
+// The Window of an NSWindow, through its content view.
+@(private)
+window_of :: proc "contextless" (os_window: rawptr) -> ^Window {
+	return view2window[intrinsics.objc_send(^intrinsics.objc_object, cast(^NS.Object)os_window, "contentView")]
 }
 
 macos_cb_resize_or_move :: proc (notif: ^NS.Notification) {
-	notif_window := notif->object()
-	for _, &window in view2window {
-		if window.os_window != notif_window { continue }
-		update_window_size_and_position(window)
-		break
+	w := window_of(notif->object())
+	if w == nil { return }
+	update_window_size_and_position(w)
+	want_frame(w)
+}
+
+macos_cb_focus :: proc (notif: ^NS.Notification) {
+	w := window_of(notif->object())
+	if w == nil { return }
+	w.focused = intrinsics.objc_send(bool, w.os_window, "isKeyWindow")
+	// Keys released while another window had focus never send keyUp: here.
+	if !w.focused {
+		w.key_down = {}
+		w.modifiers = {}
+		w.pointer.buttons = {}
 	}
+	want_frame(w)
+}
+
+macos_cb_should_close :: proc (sender: ^NS.Window) -> bool {
+	w := window_of(sender)
+	if w == nil || w.on_close == nil { return true }
+	curr_window = w
+	context = w.odin_context
+	return w.on_close()
 }
 
 macos_cb_close :: proc(notif: ^NS.Notification) {
-	context = runtime.default_context()
-	notif_window := notif->object()
-	for _, &window in view2window {
-		if window.os_window != notif_window { continue }
-		// TODO call user's on_close
-		// Delete window
-		// If windows == 0 -> stop the main loop
-		break
-	}
+	w := window_of(notif->object())
+	if w == nil { return }
+	intrinsics.objc_send(nil, w.link, "invalidate")
+	intrinsics.objc_send(nil, w.link, "release")
+	w.link = nil
+	delete_key(&view2window, cast(^intrinsics.objc_object)w.glView)
+	// run() returns once the event that closed the last window is done.
+	if len(view2window) == 0 { app->stop(nil) }
 }
 
 prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
-	context = runtime.default_context()
-
 	curr_window = view2window[self]
+	context = curr_window.odin_context
 
 	update_window_size_and_position(curr_window)
 	if curr_window.setup != nil {
@@ -124,47 +206,19 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 macos_cb_theme :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	curr_window = view2window[self]
 	appearance := intrinsics.objc_send(^NS.Object, cast(^NS.Object)self, "effectiveAppearance")
-	ns_name := intrinsics.objc_send(^NS.String, appearance, "name")
-	defer ns_name->release()
+	ns_name := intrinsics.objc_send(^NS.String, appearance, "name") // not ours to release
 	curr_window.theme = .Dark if strings.index(ns_name->odinString(), "Dark") >= 0 else .Light
+	want_frame(curr_window)
 }
 
-mark_needs_display :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
-    intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
-}
-
-display_link_cb :: proc "c" (displayLink: rawptr, inNow: rawptr, inOutputTime: rawptr, flagsIn: u64, flagsOut: ^u64, displayLinkContext: rawptr) -> i32 {
-	// This is running in a seperate thread created by the display link functions.
-	// This means we have to use performSelectorOnMainThread. Sadly it can pass
-	// only objects, and I don't want to allocate a "true" object just to send
-	// to setNeedsUpdate. That's why I have a markNeedsDisplay, which takes no
-	// arguments.
-	for _, w in view2window {
-		intrinsics.objc_send(nil, w.glView,
-            "performSelectorOnMainThread:withObject:waitUntilDone:",
-            intrinsics.objc_find_selector("markNeedsDisplay"),
-            cast(^NS.Object)nil,
-            cast(bool)false
-        )
-	}
-    return 0
-}
-
-// macos_timer_cb :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr, timer: ^NS.Object) {
-// 	for _, w in view2window {
-// 		intrinsics.objc_send(nil, w.glView, "setNeedsDisplay:", cast(bool)true)
-// 	}
-// }
-
-macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: intrinsics.objc_selector) -> bool {
+macos_return_true_lol :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) -> bool {
     return cast(bool)true
 }
 
 // macOS virtual key codes are positional: they name a physical key on an ANSI
 // board, not the character it produces, so this table is layout-independent in
-// the same way MapVirtualKey(VSC_TO_VK_EX) is on Windows. Codes left at 0 have
-// no Key for them: the keypad, the ISO section key, fn, F13-F20, and
-// home/end/page up/page down, which the Key enum does not have at all.
+// the same way MapVirtualKey(VSC_TO_VK_EX) is on Windows. Codes left at .none
+// have no Key for them: the keypad, the ISO section key, fn and F13-F20.
 @(private="file")
 keycode_to_key := [128]Key{
 	 0 = .A,   1 = .S,   2 = .D,   3 = .F,   4 = .H,   5 = .G,   6 = .Z,   7 = .X,
@@ -185,10 +239,11 @@ keycode_to_key := [128]Key{
 	117 = .delete,   // forward delete
 
 	123 = .arrow_left, 124 = .arrow_right, 125 = .arrow_down, 126 = .arrow_up,
+	115 = .home, 119 = .end, 116 = .page_up, 121 = .page_down,
 
 	// flagsChanged: carries the real up/down state for these; the codes only
 	// say which physical key moved.
-	54 = .right_windows_key, 55 = .left_windows_key, 56 = .left_shift,
+	54 = .right_super, 55 = .left_super, 56 = .left_shift,
 	57 = .capslock,          58 = .left_alt,         59 = .left_control,
 	60 = .right_shift,       61 = .right_alt,        62 = .right_control,
 
@@ -196,18 +251,24 @@ keycode_to_key := [128]Key{
 	 98 = .f7,  100 = .f8, 101 = .f9, 109 = .f10, 103 = .f11, 111 = .f12,
 }
 
+@(private="file")
+modifiers_of :: proc "contextless" (event: ^NS.Event) -> (mods: Modifiers) {
+	flags := transmute(uint)event->modifierFlags() // NSEventModifierFlag*
+	if flags & (1 << 17) != 0 { mods += {.Shift} }
+	if flags & (1 << 18) != 0 { mods += {.Control} }
+	if flags & (1 << 19) != 0 { mods += {.Alt} }
+	if flags & (1 << 20) != 0 { mods += {.Super} }
+	return
+}
+
 // Registered for keyDown:, keyUp: and flagsChanged:, all of which are "v@:@":
 // self, _cmd, the event. Note _cmd is ^objc_selector, not objc_selector --
 // the latter is an empty struct, so by value it is zero-sized and takes no
 // register at all, which silently shifts every argument after it.
 macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) {
-	context = runtime.default_context()
-	for view, &window in view2window {
-		if view != self { continue }
-		curr_window = window
-	}
-	w := curr_window
-
+	w := view2window[self]
+	if w == nil { return }
+	curr_window = w
 	type := event->type()
 
 	if type == .FlagsChanged {
@@ -215,84 +276,178 @@ macos_cb_key :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_
 		// tell the two sides apart. The documented NSEventModifierFlag values
 		// start at bit 16 and are side-agnostic.
 		flags := transmute(uint)event->modifierFlags()
-		w.key_down[Key.left_control]      = (flags >>  0) & 1 != 0
-		w.key_down[Key.left_shift]        = (flags >>  1) & 1 != 0
-		w.key_down[Key.right_shift]       = (flags >>  2) & 1 != 0
-		w.key_down[Key.left_windows_key]  = (flags >>  3) & 1 != 0
-		w.key_down[Key.right_windows_key] = (flags >>  4) & 1 != 0
-		w.key_down[Key.left_alt]          = (flags >>  5) & 1 != 0
-		w.key_down[Key.right_alt]         = (flags >>  6) & 1 != 0
-		w.key_down[Key.right_control]     = (flags >> 13) & 1 != 0
-		w.key_down[Key.capslock]          = (flags >> 16) & 1 != 0
-
-		w.key_down[Key.control]     = w.key_down[Key.left_control]     || w.key_down[Key.right_control]
-		w.key_down[Key.shift]       = w.key_down[Key.left_shift]       || w.key_down[Key.right_shift]
-		w.key_down[Key.windows_key] = w.key_down[Key.left_windows_key] || w.key_down[Key.right_windows_key]
-		w.key_down[Key.alt]         = w.key_down[Key.left_alt]         || w.key_down[Key.right_alt]
+		bits := [?]struct{key: Key, bit: uint}{
+			{.left_control, 0}, {.left_shift, 1}, {.right_shift, 2}, {.left_super, 3}, {.right_super, 4},
+			{.left_alt, 5}, {.right_alt, 6}, {.right_control, 13}, {.capslock, 16},
+		}
+		mods := modifiers_of(event)
+		had_super := .Super in w.modifiers
+		for b in bits {
+			down := (flags >> b.bit) & 1 != 0
+			if down != (b.key in w.key_down) { push_event(w, {kind = .Key_Down if down else .Key_Up, key = b.key, modifiers = mods}) }
+		}
+		if had_super && .Super not_in mods {
+			// AppKit sends no keyUp: for a key let go while Command is held,
+			// so anything still down by now would stay down forever.
+			stuck := w.key_down - {.capslock, .left_shift, .right_shift, .left_control, .right_control, .left_alt, .right_alt}
+			for k in stuck { push_event(w, {kind = .Key_Up, key = k, modifiers = mods}) }
+		}
 		return
 	}
 
 	down := type == .KeyDown
 	key := keycode_to_key[event->keyCode() & 0x7f]
-	w.key_down[key] = down
+	mods := modifiers_of(event)
+	push_event(w, {kind = .Key_Down if down else .Key_Up, key = key, repeat = down && bool(event->isARepeat()), modifiers = mods})
 
-	if w.on_text_event == nil { return }
-
-	ch: rune
-	if down {
-		// characters() is what this key types under the user's layout, with
-		// Control already folded into a control character (^A -> 1, ^S -> 19),
-		// which is what ToUnicode hands us on Windows. Arrows, F-keys and the
-		// rest come back as private-use code points instead of "no character",
-		// so those fold back to 0 to match Windows' n == 0.
-		if s := event->characters(); s != nil {
-			if str := s->odinString(); len(str) > 0 {
-				r, _ := utf8.decode_rune_in_string(str)
-				switch {
-				// Arrows, F-keys, home/end, forward delete.
-				case r >= 0xF700 && r <= 0xF8FF: ch = 0
-				// Cocoa sends DEL for the backspace key, ToUnicode sends BS.
-				case r == 0x7f: ch = '\b'
-				// The keypad's enter, which Windows reports as a plain Return.
-				case r == 0x03: ch = '\r'
-				case: ch = r
-				}
-			}
-		}
+	// The text this key types is not ours to work out: the layout, dead keys
+	// (option-e, e) and input methods all have a say. AppKit's text input
+	// system does that and calls insertText: below with the result. Command
+	// shortcuts never type anything.
+	if down && .Super not_in mods {
+		events := intrinsics.objc_send(^NS.Object, ns_class("NSArray"), "arrayWithObject:", cast(^NS.Object)event)
+		intrinsics.objc_send(nil, cast(^NS.Object)self, "interpretKeyEvents:", events)
 	}
-
-	w.on_text_event(Text_Event{
-		language_rune = ch,
-		simple_key    = key,
-		is_repeat     = bool(event->isARepeat()),
-		down          = down,
-	})
 }
 
-macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) {
-	for view, &window in view2window {
-		if view != self { continue }
-		curr_window = window
-	}
+/*
+NSTextInputClient, the least of it that makes AppKit treat the view as
+something that takes text. Composed text arrives whole through insertText:;
+the composition in progress is not shown yet (there is nowhere in the API to
+put it), only tracked so the input method knows it has one.
+*/
+NSRange :: struct { location, length: uint }
+@(private="file") NOT_FOUND :: uint(max(int))
 
-	#partial switch event->type() {
+macos_cb_insert_text :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, text: ^NS.Object, replacement: NSRange) {
+	w := view2window[self]
+	if w == nil { return }
+	context = w.odin_context
+	w.marked_text = false
+	// An NSString, or an NSAttributedString from some input methods.
+	str := cast(^NS.String)text
+	if intrinsics.objc_send(bool, text, "isKindOfClass:", ns_class("NSAttributedString")) {
+		str = intrinsics.objc_send(^NS.String, text, "string")
+	}
+	for r in str->odinString() {
+		switch {
+		case r < 32, r == 0x7f:           // control characters are keys, not text
+		case r >= 0xF700 && r <= 0xF8FF:  // arrows, F-keys: AppKit's private use codes
+		// insertText: comes with no event; the modifiers are those of the key that led here.
+		case: push_event(w, {kind = .Text, char = r, modifiers = w.modifiers})
+		}
+	}
+}
+
+macos_cb_set_marked_text :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, text: ^NS.Object, selected, replacement: NSRange) {
+	w := view2window[self]
+	if w == nil { return }
+	w.marked_text = intrinsics.objc_send(uint, text, "length") > 0
+}
+macos_cb_unmark_text :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) {
+	if w := view2window[self]; w != nil { w.marked_text = false }
+}
+macos_cb_has_marked_text :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) -> bool {
+	w := view2window[self]
+	return w != nil && w.marked_text
+}
+macos_cb_marked_range :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) -> NSRange {
+	w := view2window[self]
+	return {0, 1} if w != nil && w.marked_text else {NOT_FOUND, 0}
+}
+macos_cb_selected_range :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) -> NSRange {
+	return {0, 0}
+}
+macos_cb_valid_attributes :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) -> ^NS.Object {
+	return intrinsics.objc_send(^NS.Object, ns_class("NSArray"), "array")
+}
+macos_cb_attributed_substring :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, range: NSRange, actual: ^NSRange) -> ^NS.Object {
+	return nil
+}
+macos_cb_character_index :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, point: NS.Point) -> uint {
+	return 0
+}
+// Where the input method should put its candidate window: by the pointer,
+// for want of knowing where the app's caret is.
+macos_cb_first_rect :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, range: NSRange, actual: ^NSRange) -> NS.Rect {
+	w := view2window[self]
+	if w == nil { return {} }
+	frame := w.os_window->frame()
+	return {{frame.origin.x + NS.Float(w.pointer.pos.x / w.scale), frame.origin.y + NS.Float((w.size.y - w.pointer.pos.y) / w.scale)}, {1, 16}}
+}
+// Keys that are editing commands to AppKit (arrows, return, ^A). The app
+// already has them as Key_Down; saying nothing here also stops the beep.
+macos_cb_do_command :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, selector: rawptr) {}
+
+macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, event: ^NS.Event) {
+	w := view2window[self]
+	if w == nil { return }
+	curr_window = w
+	p := w.pointer
+	type := event->type()
+	mods := modifiers_of(event)
+	// A press does not have to follow a move (pens, touch, synthetic events),
+	// so every event carries its own position.
+	loc := event->locationInWindow()
+	pos := [2]f32{f32(loc.x)*w.scale, f32(w.size.y)-f32(loc.y)*w.scale}
+
+	#partial switch type {
 		case .LeftMouseDown, .RightMouseDown, .OtherMouseDown:
-			curr_window.pointer.buttons[event->buttonNumber()] = true
+			b := int(event->buttonNumber())
+			if b >= len(p.buttons) { return }
+			if b == 0 && w.hit_test != nil {
+				context = w.odin_context
+				if w.hit_test(pos) == .Caption {
+					caption_press(w, event)
+					return
+				}
+			}
+			// The OS's click count follows the user's double click settings.
+			push_event(w, {kind = .Pointer_Down, pos = pos, modifiers = mods, button = b, clicks = int(event->clickCount())})
 		case .LeftMouseUp, .RightMouseUp, .OtherMouseUp:
-			curr_window.pointer.buttons[event->buttonNumber()] = false
-		case .MouseMoved, .LeftMouseDragged, .RightMouseDragged:
-			pos := event->locationInWindow()
-			curr_window.pointer.pos = [2]f32{f32(pos.x)*curr_window.scale, f32(curr_window.size.y)-f32(pos.y)*curr_window.scale}
-			curr_window.pointer.dpos = {f32(event->deltaX()), f32(event->deltaY())}*curr_window.scale
+			b := int(event->buttonNumber())
+			if b >= len(p.buttons) || !p.buttons[b] { return } // the press went to the window manager
+			push_event(w, {kind = .Pointer_Up, pos = pos, modifiers = mods, button = b})
+		case .MouseMoved, .LeftMouseDragged, .RightMouseDragged, .OtherMouseDragged:
+			// The deltas are the device's movement, not the change in position:
+			// they keep coming while the pointer is locked in place.
+			delta := [2]f32{f32(event->deltaX()), f32(event->deltaY())}*w.scale
+			push_event(w, {kind = .Pointer_Move, pos = pos, modifiers = mods, delta = delta})
 		case .ScrollWheel:
 			delta := [2]f32{f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
 			if event->hasPreciseScrollingDeltas() {
-				curr_window.pointer.scroll_pixels += delta * curr_window.scale
+				push_event(w, {kind = .Scroll, pos = pos, modifiers = mods, scroll_pixels = delta * w.scale})
 			} else {
-				curr_window.pointer.scroll_lines += delta
+				push_event(w, {kind = .Scroll, pos = pos, modifiers = mods, scroll_lines = delta})
 			}
 	}
+}
 
+// A press where hit_test said Caption: what the real title bar would do.
+@(private="file")
+caption_press :: proc(w: ^Window, event: ^NS.Event) {
+	if event->clickCount() < 2 {
+		intrinsics.objc_send(nil, w.os_window, "performWindowDragWithEvent:", event)
+		return
+	}
+	// System Settings > Desktop & Dock > "Double-click a window's title bar to".
+	action := "Maximize"
+	defaults := intrinsics.objc_send(^NS.Object, ns_class("NSUserDefaults"), "standardUserDefaults")
+	if s := intrinsics.objc_send(^NS.String, defaults, "stringForKey:", NS.AT("AppleActionOnDoubleClick")); s != nil {
+		action = s->odinString()
+	}
+	switch action {
+	case "None":
+	case "Minimize": intrinsics.objc_send(nil, w.os_window, "performMiniaturize:", cast(^NS.Object)nil)
+	case:            intrinsics.objc_send(nil, w.os_window, "performZoom:", cast(^NS.Object)nil)
+	}
+}
+
+macos_cb_reset_cursor_rects :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector) {
+	w := view2window[self]
+	if w == nil { return }
+	bounds := intrinsics.objc_send(NS.Rect, cast(^NS.Object)self, "bounds")
+	intrinsics.objc_send(nil, cast(^NS.Object)self, "addCursorRect:cursor:", bounds, ns_cursor(w.cursor))
 }
 
 // Showing a menu runs AppKit's own event loop until it closes. popup_menu is
@@ -315,7 +470,7 @@ macos_cb_show_menu :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics
 macos_cb_menu_item :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, item: ^NS.MenuItem) {
 	w := view2window[self]
 	w.menu_choice = int(item->tag())
-	intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
+	want_frame(w)
 }
 
 opengl_lib: dynlib.Library
@@ -323,7 +478,7 @@ set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
 	ptr^ = dynlib.symbol_address(opengl_lib, string(name))
 }
 
-_create_window :: proc(w: ^Window, title: string, width, height: f32) {
+_create_window :: proc(w: ^Window) {
 	if app == nil {
 		app = NS.Application_sharedApplication() // Slow! 50+ ms
 		app->setActivationPolicy(.Regular)
@@ -333,8 +488,10 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		GlViewClass = ObjC.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
-		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("markNeedsDisplay"), auto_cast mark_needs_display, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("glassTick:"), auto_cast macos_cb_tick, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
+		// A click on an inactive window should do what it was aimed at, not just bring the window forward.
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("acceptsFirstMouse:"), auto_cast macos_return_true_lol, "B@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("keyDown:"), auto_cast macos_cb_key, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("flagsChanged:"), auto_cast macos_cb_key, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("keyUp:"), auto_cast macos_cb_key, "v@:@")
@@ -346,46 +503,49 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("otherMouseUp:"), auto_cast macos_cb_mouse, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseMoved:"), auto_cast macos_cb_mouse, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("mouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("rightMouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("otherMouseDragged:"), auto_cast macos_cb_mouse, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("scrollWheel:"), auto_cast macos_cb_mouse, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("viewDidChangeEffectiveAppearance"), auto_cast macos_cb_theme, "v@:")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("showMenu"), auto_cast macos_cb_show_menu, "v@:")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("menuItemSelected:"), auto_cast macos_cb_menu_item, "v@:@")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("glassWake"), auto_cast macos_cb_wake, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("resetCursorRects"), auto_cast macos_cb_reset_cursor_rects, "v@:")
+
+		RANGE :: "{_NSRange=QQ}"
+		ObjC.class_addProtocol(GlViewClass, ObjC.objc_getProtocol("NSTextInputClient"))
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("insertText:replacementRange:"), auto_cast macos_cb_insert_text, "v@:@" + RANGE)
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("setMarkedText:selectedRange:replacementRange:"), auto_cast macos_cb_set_marked_text, "v@:@" + RANGE + RANGE)
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("unmarkText"), auto_cast macos_cb_unmark_text, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("hasMarkedText"), auto_cast macos_cb_has_marked_text, "B@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("markedRange"), auto_cast macos_cb_marked_range, RANGE + "@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("selectedRange"), auto_cast macos_cb_selected_range, RANGE + "@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("validAttributesForMarkedText"), auto_cast macos_cb_valid_attributes, "@@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("attributedSubstringForProposedRange:actualRange:"), auto_cast macos_cb_attributed_substring, "@@:" + RANGE + "^" + RANGE)
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("characterIndexForPoint:"), auto_cast macos_cb_character_index, "Q@:{CGPoint=dd}")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("firstRectForCharacterRange:actualRange:"), auto_cast macos_cb_first_rect, "{CGRect={CGPoint=dd}{CGSize=dd}}@:" + RANGE + "^" + RANGE)
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("doCommandBySelector:"), auto_cast macos_cb_do_command, "v@::")
 		ObjC.objc_registerClassPair(GlViewClass)
 
 		delegate = NS.window_delegate_register_and_alloc(
 			NS.WindowDelegateTemplate {
 				windowDidResize = macos_cb_resize_or_move,
 				windowDidMove = macos_cb_resize_or_move,
+				windowDidBecomeKey = macos_cb_focus,
+				windowDidResignKey = macos_cb_focus,
+				windowShouldClose = macos_cb_should_close,
 				windowWillClose = macos_cb_close,
 			},
 			"glassdelegate",
 			context
 		)
 
-		// TODO what happens with multiple displays? When displays change?
-		display_link: CV.DisplayLinkRef
-		CV.DisplayLinkCreateWithActiveCGDisplays(&display_link)
-		CV.DisplayLinkSetOutputCallback(display_link, auto_cast display_link_cb, nil)
-		// CV.DisplayLinkSetCurrentCGDisplayFromOpenGLContext(display_link, )
-		CV.DisplayLinkStart(display_link)
-
-		// delegate_class := NS.objc_lookUpClass("glassdelegate")
-		// ObjC.class_addMethod(delegate_class, ObjC.sel_registerName("timerFired:"), auto_cast macos_timer_cb, "v@:@")
-		// timer := intrinsics.objc_send(^NS.Object,
-		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSTimer"),
-		// 	"timerWithTimeInterval:target:selector:userInfo:repeats:",
-		// 	cast(f64)(0.001),
-		// 	cast(^NS.Object)delegate,
-		// 	ObjC.sel_registerName("timerFired:"),
-		// 	cast(^NS.Object)nil,
-		// 	cast(bool)true,
-		// )
-		// run_loop := intrinsics.objc_send(^NS.Object,
-		// 	cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSRunLoop"),
-		// 	"currentRunLoop",
-		// )
-		// mode := NS.String.alloc()->initWithOdinString("kCFRunLoopCommonModes")
-		// intrinsics.objc_send(nil, run_loop, "addTimer:forMode:", timer, mode)
+		// A view that takes text gets the press-and-hold accent picker, which
+		// replaces key repeat for letters. Editors and games want the repeat.
+		defaults := intrinsics.objc_send(^NS.Object, ns_class("NSUserDefaults"), "standardUserDefaults")
+		no := intrinsics.objc_send(^NS.Object, ns_class("NSNumber"), "numberWithBool:", cast(bool)false)
+		dict := intrinsics.objc_send(^NS.Object, ns_class("NSDictionary"), "dictionaryWithObject:forKey:", no, cast(^NS.Object)NS.AT("ApplePressAndHoldEnabled"))
+		intrinsics.objc_send(nil, defaults, "registerDefaults:", dict)
 
 		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
 		gl.load_up_to(4, 1, auto_cast set_proc_addr)
@@ -393,35 +553,38 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	}
 
 	w.os_window = NS.Window.alloc()
-	width, height := width, height
+	// TODO options.size is in pixels, but the scale is not known before the window is on a screen.
+	width, height := w.options.size.x, w.options.size.y
 	if width == 0 { width = 1280 }
 	if height == 0 { height = 720 }
-	w.os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, {.Titled, .Closable, .Resizable}, .Buffered, false)
+	style := NS.WindowStyleMask{.Titled, .Closable, .Miniaturizable, .Resizable}
+	if w.options.unified_titlebar { style += {.FullSizeContentView} }
+	w.os_window->initWithContentRect({{0,0},{NS.Float(width),NS.Float(height)}}, style, .Buffered, false)
 	w.size = [2]f32{width, height}
+	if w.options.unified_titlebar {
+		intrinsics.objc_send(nil, w.os_window, "setTitlebarAppearsTransparent:", cast(bool)true)
+		intrinsics.objc_send(nil, w.os_window, "setTitleVisibility:", NS.Integer(1) /* hidden */)
+	}
 
 	w.os_window->setDelegate(delegate)
 	w.os_window->setAcceptsMouseMovedEvents(true)
 	w.os_window->center()
-	set_title(w, title)
+	_set_title(w, w.options.title)
 
 	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
-	attributes := [?]i32{
+	attributes := make([dynamic]i32, 0, 24, context.temp_allocator)
+	append(&attributes,
 		 5 /* DoubleBuffer */,
 		99 /* OpenGLProfile */, 0x4100, /* 4.1 */
-
 		 8 /* ColorSize   */, 24,
 		11 /* AlphaSize   */, 8,
-		12 /* DepthSize   */, 24,
-		13 /* StencilSize */, 8,
-
-		59 /* Multisample */,
-		55 /* SampleBuffers */, 1,
-		56 /* Samples */, 4,
-
-		// 55 /* SampleBuffers */, 0,
-
-		0 /* End */
-    }
+	)
+	if w.options.depth_bits > 0   { append(&attributes, 12 /* DepthSize */, w.options.depth_bits) }
+	if w.options.stencil_bits > 0 { append(&attributes, 13 /* StencilSize */, w.options.stencil_bits) }
+	if w.options.msaa_samples > 0 {
+		append(&attributes, 59 /* Multisample */, 55 /* SampleBuffers */, 1, 56 /* Samples */, w.options.msaa_samples)
+	}
+	append(&attributes, 0 /* End */)
 
 	pixFmt := intrinsics.objc_send(^NSOpenGLPixelFormat, NSOpenGLPixelFormat, "alloc")
 	pixFmt = intrinsics.objc_send(^NSOpenGLPixelFormat, pixFmt, "initWithAttributes:", &attributes[0])
@@ -454,6 +617,19 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	// w.os_window->setBackgroundColor(intrinsics.objc_send(^NS.Color, cast(^NS.Object)cast(uintptr)intrinsics.objc_find_class("NSColor"), "clearColor"))
 	// w.os_window->setTitlebarAppearsTransparent(true)
 
+	// Paced by the screen the window is on, and delivered on the main thread
+	// in every run loop mode, so frames keep coming during a resize or a menu.
+	assert(intrinsics.objc_send(bool, w.glView, "respondsToSelector:", intrinsics.objc_find_selector("displayLinkWithTarget:selector:")), "glass needs macOS 14 or later")
+
+	// Paced by the screen the window is on, and delivered on the main thread.
+	// Common modes, so frames keep coming during a resize or while a menu is
+	// open. It has to be the system's own constant: an equal string is not it.
+	assert(intrinsics.objc_send(bool, w.glView, "respondsToSelector:", intrinsics.objc_find_selector("displayLinkWithTarget:selector:")), "glass needs macOS 14 or later")
+	w.link = intrinsics.objc_send(^NS.Object, w.glView, "displayLinkWithTarget:selector:", cast(^NS.Object)w.glView, intrinsics.objc_find_selector("glassTick:"))
+	intrinsics.objc_send(^NS.Object, w.link, "retain")
+	intrinsics.objc_send(nil, w.link, "addToRunLoop:forMode:", intrinsics.objc_send(^NS.Object, ns_class("NSRunLoop"), "mainRunLoop"), NS.RunLoopCommonModes)
+	w.link_running = true
+
 	// Needed for multiple windows
 	w.glContext = intrinsics.objc_send(^NS.Object, w.glView, "openGLContext")
 	swap_interval: i32 = 0
@@ -463,45 +639,41 @@ _create_window :: proc(w: ^Window, title: string, width, height: f32) {
 	)
 }
 
-run :: proc() {
+@(private)
+_run :: proc() {
 	assert(app != nil, "call glass.create_window() first")
+	// Started from a terminal, a new app would open behind it.
+	intrinsics.objc_send(nil, app, "activateIgnoringOtherApps:", cast(bool)true)
 	app->run()
 }
 
-set_position :: proc(w: ^Window, pos: [2]f32) {
-	origin := NS.Point{
-		x = NS.Float(pos.x),
-		y = NS.Float(pos.y),
-	}
-	w.os_window->setFrameOrigin(origin)
+@(private)
+_close_window :: proc(w: ^Window) {
+	intrinsics.objc_send(nil, w.os_window, "close")
 }
 
-set_size :: proc(w: ^Window, size: [2]f32) {
-	update_window_size_and_position(w)
-	frame := NS.Rect{
-		origin = {
-			x = NS.Float(w.position.x),
-			y = NS.Float(w.position.y),
-		},
-		size = {
-			width = NS.Float(size.x / w.scale),
-			height = NS.Float((size.y + w.titlebar.y) / w.scale),
-		},
-	}
-	w.os_window->setFrame(frame, false)
+@(private)
+_set_position :: proc(w: ^Window, pos: [2]f32) {
+	screen := intrinsics.objc_send(^NS.Screen, w.os_window, "screen")
+	top_left := NS.Point{NS.Float(pos.x / w.scale), screen->frame().size.height - NS.Float(pos.y / w.scale)}
+	intrinsics.objc_send(nil, w.os_window, "setFrameTopLeftPoint:", top_left)
 }
 
-set_title :: proc(w: ^Window, title: string) {
+@(private)
+_set_size :: proc(w: ^Window, size: [2]f32) {
+	intrinsics.objc_send(nil, w.os_window, "setContentSize:", NS.Size{NS.Float(size.x / w.scale), NS.Float(size.y / w.scale)})
+}
+
+@(private)
+_set_title :: proc(w: ^Window, title: string) {
 	s := NS.String.alloc()
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
 	s->release()
 }
 
-// Shows a native context menu with its top-left corner at pos, in the same
-// pixels as pointer.pos. An empty string is a separator. If the user picks an
-// item, its index into items shows up in w.menu_choice on a later render.
-popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
+@(private)
+_popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
 	if w.menu != nil { w.menu->release() }
 	w.menu = NS.Menu.alloc()->init()
 	for title, i in items {
@@ -520,18 +692,80 @@ popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
 	}
 	// NSOpenGLView isn't flipped: points, measured up from the bottom.
 	w.menu_at = {NS.Float(pos.x / w.scale), NS.Float((w.size.y - pos.y) / w.scale)}
+	// Showing a menu runs its own event loop; not from inside drawRect:.
 	intrinsics.objc_send(nil, w.glView, "performSelector:withObject:afterDelay:",
 		intrinsics.objc_find_selector("showMenu"), cast(^NS.Object)nil, cast(NS.TimeInterval)0)
 }
 
-hide_cursor :: proc() {
-	DisplayHideCursor(0)
-	AssociateMouseAndMouseCursorPosition(false)
+@(private)
+_set_pointer_position :: proc(w: ^Window, pos: [2]f32) {
+	// Global display points, measured down from the top of the main display.
+	p := (w.position + pos) / w.scale
+	WarpMouseCursorPosition(NS.Point{NS.Float(p.x), NS.Float(p.y)})
 }
-show_cursor :: proc() {
-	DisplayShowCursor(0)
-	AssociateMouseAndMouseCursorPosition(true)
+
+@(private)
+ns_class :: proc "contextless" (name: cstring) -> ^NS.Object {
+	return cast(^NS.Object)cast(uintptr)ObjC.objc_lookUpClass(name)
 }
-set_cursor :: proc "contextless" (pos: [2]f32) {
-	WarpMouseCursorPosition(NS.Point{NS.Float(pos.x), NS.Float(pos.y)})
+
+@(private="file")
+ns_cursor :: proc "contextless" (cursor: Cursor) -> ^NS.Object {
+	c := ns_class("NSCursor")
+	// AppKit has had the diagonal resize cursors forever but only made them
+	// public in macOS 15; ask before using the old private names.
+	diagonal :: proc "contextless" (c: ^NS.Object, nwse: bool) -> ^NS.Object {
+		sel := ObjC.sel_registerName("_windowResizeNorthWestSouthEastCursor" if nwse else "_windowResizeNorthEastSouthWestCursor")
+		if !intrinsics.objc_send(bool, c, "respondsToSelector:", sel) { return intrinsics.objc_send(^NS.Object, c, "arrowCursor") }
+		if nwse { return intrinsics.objc_send(^NS.Object, c, "_windowResizeNorthWestSouthEastCursor") }
+		return intrinsics.objc_send(^NS.Object, c, "_windowResizeNorthEastSouthWestCursor")
+	}
+	switch cursor {
+	case .Arrow, .Hidden:     return intrinsics.objc_send(^NS.Object, c, "arrowCursor")
+	case .IBeam:              return intrinsics.objc_send(^NS.Object, c, "IBeamCursor")
+	case .Pointing_Hand:      return intrinsics.objc_send(^NS.Object, c, "pointingHandCursor")
+	case .Crosshair:          return intrinsics.objc_send(^NS.Object, c, "crosshairCursor")
+	case .Grab:               return intrinsics.objc_send(^NS.Object, c, "openHandCursor")
+	case .Grabbing:           return intrinsics.objc_send(^NS.Object, c, "closedHandCursor")
+	case .Not_Allowed:        return intrinsics.objc_send(^NS.Object, c, "operationNotAllowedCursor")
+	case .Resize_Horizontal:  return intrinsics.objc_send(^NS.Object, c, "resizeLeftRightCursor")
+	case .Resize_Vertical:    return intrinsics.objc_send(^NS.Object, c, "resizeUpDownCursor")
+	case .Resize_NWSE:        return diagonal(c, true)
+	case .Resize_NESW:        return diagonal(c, false)
+	}
+	return nil
+}
+
+@(private)
+_apply_cursor :: proc(w: ^Window) {
+	hide := w.cursor == .Hidden || w.pointer_locked
+	if hide != w.cursor_hidden {
+		if hide { intrinsics.objc_send(nil, ns_class("NSCursor"), "hide") }
+		else    { intrinsics.objc_send(nil, ns_class("NSCursor"), "unhide") }
+		w.cursor_hidden = hide
+	}
+	if w.pointer_locked != w.applied_lock {
+		AssociateMouseAndMouseCursorPosition(b32(!w.pointer_locked))
+	}
+	// The cursor rect keeps the shape as the pointer comes and goes; setting
+	// it as well changes it now, without waiting for the pointer to move.
+	intrinsics.objc_send(nil, w.os_window, "invalidateCursorRectsForView:", cast(^NS.Object)w.glView)
+	intrinsics.objc_send(nil, ns_cursor(w.cursor), "set")
+}
+
+@(private)
+_clipboard_set :: proc(text: string) {
+	pb := intrinsics.objc_send(^NS.Object, ns_class("NSPasteboard"), "generalPasteboard")
+	intrinsics.objc_send(NS.Integer, pb, "clearContents")
+	str := NS.String.alloc()->initWithOdinString(text)
+	intrinsics.objc_send(bool, pb, "setString:forType:", str, NS.AT("public.utf8-plain-text"))
+	str->release()
+}
+
+@(private)
+_clipboard_get :: proc(allocator: runtime.Allocator) -> string {
+	pb := intrinsics.objc_send(^NS.Object, ns_class("NSPasteboard"), "generalPasteboard")
+	str := intrinsics.objc_send(^NS.String, pb, "stringForType:", NS.AT("public.utf8-plain-text"))
+	if str == nil { return "" }
+	return strings.clone(str->odinString(), allocator)
 }

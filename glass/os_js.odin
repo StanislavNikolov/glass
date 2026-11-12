@@ -1,6 +1,7 @@
 package glass
 
 import "core:strings"
+import "core:time"
 import "core:sys/wasm/js"
 import "core:math/linalg"
 import "base:runtime"
@@ -16,16 +17,9 @@ _Window :: struct {
 windows: [dynamic]^Window
 inited, running := false, false
 
-_create_window :: proc(w: ^Window, title: string, width, height: f32) {
-	// assert(window == nil, "create_window can be called only once in JS")
+@(private)
+_create_window :: proc(w: ^Window) {
 	append(&windows, w)
-	// fmt.println("Called _create_window")
-}
-
-hide_cursor :: proc() {
-}
-
-show_cursor :: proc() {
 }
 
 /*
@@ -328,28 +322,28 @@ map_opengl_to_webgl_functions :: proc() {
 }
 */
 
-import "core:fmt"
-js_cb_mouse :: proc (e: js.Event) {
-	w := cast(^Window)e.user_data
-	w.pointer.pos.x = f32(e.data.mouse.page.x) * w.scale
-	w.pointer.pos.y = f32(e.data.mouse.page.y) * w.scale
-	w.pointer.buttons[0] = 0 in e.data.mouse.buttons
-	w.pointer.buttons[1] = 1 in e.data.mouse.buttons
-	w.pointer.buttons[2] = 2 in e.data.mouse.buttons
-	w.pointer.buttons[3] = 3 in e.data.mouse.buttons
-	w.pointer.buttons[4] = 4 in e.data.mouse.buttons
-	fmt.println("ASD", e)
+@(private)
+js_modifiers :: proc(ctrl, shift, alt, meta: bool) -> (mods: Modifiers) {
+	if shift { mods += {.Shift} }
+	if ctrl  { mods += {.Control} }
+	if alt   { mods += {.Alt} }
+	if meta  { mods += {.Super} }
+	return
 }
 
 js_cb_key :: proc (e: js.Event) {
 	w := cast(^Window)e.user_data
+	down := e.kind == .Key_Down
 
 	gk: Key
-	if len(e.key.code) == 4 && e.key.code[:3] == "Key" {
-		gk = Key(u8(Key.A) + e.key.code[3] - 'A')
-	} else {
-		switch e.key.code {
+	code := e.key.code
+	switch {
+	case len(code) == 4 && code[:3] == "Key":   gk = Key(u8(Key.A) + code[3] - 'A')
+	case len(code) == 6 && code[:5] == "Digit": gk = Key(u8(Key.num0) + code[5] - '0')
+	case:
+		switch code {
 			case "IntlBackslash": { gk = .apostrophe }
+			case "Backquote": { gk = .apostrophe }
 			case "Minus": { gk = .minus }
 			case "Equal": { gk = .equals }
 			case "BracketLeft": { gk = .left_bracket }
@@ -357,59 +351,98 @@ js_cb_key :: proc (e: js.Event) {
 			case "Semicolon": { gk = .semicolon }
 			case "Quote": { gk = .quote }
 			case "Backspace": { gk = .backspace }
+			case "Delete": { gk = .delete }
 			case "Backslash": { gk = .back_slash }
 			case "Comma": { gk = .comma }
 			case "Period": { gk = .dot }
 			case "Slash": { gk = .forward_slash }
+			case "Space": { gk = .space }
 			case "Tab": { gk = .tab }
 			case "Enter": { gk = .enter }
 			case "Escape": { gk = .escape }
 			case "AltLeft": { gk = .left_alt }
 			case "AltRight": { gk = .right_alt }
-			case "ControlLeft": { gk = .left_shift }
-			case "ControlRight": { gk = .right_shift }
-			case "MetaLeft": { gk = .left_windows_key }
-			case "MetaRight": { gk = .right_windows_key }
+			case "ControlLeft": { gk = .left_control }
+			case "ControlRight": { gk = .right_control }
+			case "MetaLeft": { gk = .left_super }
+			case "MetaRight": { gk = .right_super }
 			case "ShiftLeft": { gk = .left_shift }
 			case "ShiftRight": { gk = .right_shift }
 			case "ArrowUp": { gk = .arrow_up }
 			case "ArrowDown": { gk = .arrow_down }
 			case "ArrowLeft": { gk = .arrow_left }
 			case "ArrowRight": { gk = .arrow_right }
+			case "Home": { gk = .home }
+			case "End": { gk = .end }
+			case "PageUp": { gk = .page_up }
+			case "PageDown": { gk = .page_down }
 		}
 	}
 
-	if gk == nil {
-		// fmt.println("UNRECOGNIZED", int(e.key.char), e.key)
-		return
+	mods := js_modifiers(e.key.ctrl, e.key.shift, e.key.alt, e.key.meta)
+	push_event(w, {kind = .Key_Down if down else .Key_Up, key = gk, repeat = down && e.key.repeat, modifiers = mods})
+
+	// KeyboardEvent.key is the text for keys that type something ("a", "é")
+	// and a name for those that do not ("Enter", "ArrowLeft"); the names are
+	// all longer than one character. Composed text from an input method does
+	// not come this way and is not handled yet.
+	if down && !e.key.ctrl && !e.key.meta {
+		n := 0
+		for r in e.key.key { n += 1 }
+		if n == 1 {
+			for r in e.key.key { if r >= 32 && r != 0x7f { push_event(w, {kind = .Text, char = r, modifiers = mods}) } }
+		}
 	}
-
-	w.key_down[gk] = (e.kind == .Key_Down)
-
-	w.key_down[Key.control]     = w.key_down[Key.left_control]     || w.key_down[Key.right_control]
-	w.key_down[Key.shift]       = w.key_down[Key.left_shift]       || w.key_down[Key.right_shift]
-	w.key_down[Key.windows_key] = w.key_down[Key.left_windows_key] || w.key_down[Key.right_windows_key]
-	w.key_down[Key.alt]         = w.key_down[Key.left_alt]         || w.key_down[Key.right_alt]
 }
 
 js_cb_pointer :: proc (e: js.Event) {
 	w := cast(^Window)e.user_data
 	D := e.data.mouse
-	w.pointer.pos.x = f32(D.page.x) * w.scale
-	w.pointer.pos.y = f32(D.page.y) * w.scale
-	w.pointer.buttons[0] = 0 in D.buttons
-	// w.pointer.buttons[1] = 1 in e.data.mouse.buttons
-	// w.pointer.buttons[2] = 2 in e.data.mouse.buttons
-	// w.pointer.buttons[3] = 3 in e.data.mouse.buttons
-	// w.pointer.buttons[4] = 4 in e.data.mouse.buttons
-	// fmt.println("ASD", e.data.mouse)
+	p := w.pointer
+	pos := [2]f32{f32(D.page.x), f32(D.page.y)} * w.scale
+	mods := js_modifiers(D.ctrl, D.shift, D.alt, D.meta)
+	if pos != p.pos { push_event(w, {kind = .Pointer_Move, pos = pos, modifiers = mods, delta = pos - p.pos}) }
+	// MouseEvent.buttons has the right button second and the middle third, like glass.
+	for b in 0..<3 {
+		down := b in D.buttons
+		if down == p.buttons[b] { continue }
+		if down {
+			// The browser does not say what the OS's double click time is; this is the usual default.
+			clicks := count_click(w, pos, 500 * time.Millisecond, 5 * w.scale) if b == 0 else 1
+			push_event(w, {kind = .Pointer_Down, pos = pos, modifiers = mods, button = b, clicks = clicks})
+		} else {
+			push_event(w, {kind = .Pointer_Up, pos = pos, modifiers = mods, button = b})
+		}
+	}
 }
 
+js_cb_wheel :: proc (e: js.Event) {
+	w := cast(^Window)e.user_data
+	delta := [2]f32{-f32(e.data.wheel.delta.x), -f32(e.data.wheel.delta.y)}
+	if e.data.wheel.delta_mode == .Pixel {
+		push_event(w, {kind = .Scroll, pos = w.pointer.pos, modifiers = w.modifiers, scroll_pixels = delta * w.scale})
+	} else {
+		push_event(w, {kind = .Scroll, pos = w.pointer.pos, modifiers = w.modifiers, scroll_lines = delta})
+	}
+}
+
+js_cb_focus :: proc (e: js.Event) {
+	w := cast(^Window)e.user_data
+	w.focused = e.kind == .Focus
+	if !w.focused {
+		w.key_down = {}
+		w.modifiers = {}
+	}
+	w.frame_wanted = true
+}
+
+// The browser calls this every animation frame.
 @export step :: proc "contextless" () -> bool {
 	if !running { return true }
 
 	context = runtime.default_context()
 	assert(len(windows) == 1)
+	w := windows[0]
 
 	if !inited {
 		js.evaluate("S=new CSSStyleSheet()")
@@ -424,38 +457,93 @@ js_cb_pointer :: proc (e: js.Event) {
 
 		map_opengl_to_webgl_functions()
 		webgl.CreateCurrentContextById("0", nil)
-		curr_window = windows[0]
+		curr_window = w
 
-		// js.add_event_listener("0", .Mouse_Move, windows[0], js_cb_mouse)
-		// js.add_event_listener("0", .Mouse_Down, windows[0], js_cb_mouse)
-		// js.add_event_listener("0", .Mouse_Up, windows[0], js_cb_mouse)
-		js.add_event_listener("0", .Key_Up, windows[0], js_cb_key)
-		js.add_event_listener("0", .Key_Down, windows[0], js_cb_key)
-		js.add_event_listener("0", .Pointer_Enter, windows[0], js_cb_pointer)
-		js.add_event_listener("0", .Pointer_Down,  windows[0], js_cb_pointer)
-		js.add_event_listener("0", .Pointer_Move,  windows[0], js_cb_pointer)
-		js.add_event_listener("0", .Pointer_Up,    windows[0], js_cb_pointer)
-		js.add_event_listener("0", .Pointer_Leave, windows[0], js_cb_pointer)
+		js.add_event_listener("0", .Key_Up, w, js_cb_key)
+		js.add_event_listener("0", .Key_Down, w, js_cb_key)
+		js.add_event_listener("0", .Pointer_Enter, w, js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Down,  w, js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Move,  w, js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Up,    w, js_cb_pointer)
+		js.add_event_listener("0", .Pointer_Leave, w, js_cb_pointer)
+		js.add_event_listener("0", .Wheel, w, js_cb_wheel)
+		js.add_event_listener("0", .Focus, w, js_cb_focus)
+		js.add_event_listener("0", .Blur,  w, js_cb_focus)
 
-		js.evaluate("R()")
-		rect := js.get_bounding_client_rect("0")
-		curr_window = windows[0]
-		windows[0].scale = f32(js.device_pixel_ratio())
-		windows[0].size.x = f32(rect.width) * windows[0].scale
-		windows[0].size.y = f32(rect.height) * windows[0].scale
-		windows[0].setup()
+		w.focused = true
+		if w.setup != nil { w.setup() }
 		inited = true
 	}
 
-	webgl.Viewport(0, 0, i32(windows[0].size.x), i32(windows[0].size.y))
-	render()
+	// The canvas follows the page; a new size is a reason to draw.
+	js.evaluate("R()")
+	rect := js.get_bounding_client_rect("0")
+	scale := f32(js.device_pixel_ratio())
+	size := [2]f32{f32(rect.width), f32(rect.height)} * scale
+	if size != w.size || scale != w.scale {
+		w.size, w.scale = size, scale
+		w.frame_wanted = true
+	}
+	if w.wake_at != {} && time.diff(time.now(), w.wake_at) <= 0 {
+		w.wake_at = {}
+		w.frame_wanted = true
+	}
+	if !w.frame_wanted { return true }
 
+	curr_window = w
+	webgl.Viewport(0, 0, i32(w.size.x), i32(w.size.y))
+	render()
 	return true
 }
 
-
-run :: proc() {
-	// fmt.println("Called run")
+@(private)
+_run :: proc() {
 	running = true
-	// _run(_setup, _on_render)
 }
+
+// step looks at frame_wanted and wake_at every animation frame.
+@(private) _wake    :: proc "contextless" (w: ^Window) {}
+@(private) _wake_at :: proc(w: ^Window, after_seconds: f32) {}
+
+@(private)
+_apply_cursor :: proc(w: ^Window) {
+	switch w.cursor {
+	case .Arrow:             js.evaluate("c.style.cursor='default'")
+	case .IBeam:             js.evaluate("c.style.cursor='text'")
+	case .Pointing_Hand:     js.evaluate("c.style.cursor='pointer'")
+	case .Crosshair:         js.evaluate("c.style.cursor='crosshair'")
+	case .Grab:              js.evaluate("c.style.cursor='grab'")
+	case .Grabbing:          js.evaluate("c.style.cursor='grabbing'")
+	case .Not_Allowed:       js.evaluate("c.style.cursor='not-allowed'")
+	case .Resize_Horizontal: js.evaluate("c.style.cursor='ew-resize'")
+	case .Resize_Vertical:   js.evaluate("c.style.cursor='ns-resize'")
+	case .Resize_NWSE:       js.evaluate("c.style.cursor='nwse-resize'")
+	case .Resize_NESW:       js.evaluate("c.style.cursor='nesw-resize'")
+	case .Hidden:            js.evaluate("c.style.cursor='none'")
+	}
+	if w.pointer_locked != w.applied_lock {
+		js.evaluate("c.requestPointerLock()" if w.pointer_locked else "document.exitPointerLock()")
+	}
+}
+
+// The browser clipboard is asynchronous and permission gated; until that is
+// wired up, copy and paste work within the page.
+@(private) page_clipboard: [dynamic]u8
+@(private)
+_clipboard_set :: proc(text: string) {
+	clear(&page_clipboard)
+	append(&page_clipboard, ..transmute([]u8)text)
+}
+@(private)
+_clipboard_get :: proc(allocator: runtime.Allocator) -> string {
+	return strings.clone(string(page_clipboard[:]), allocator)
+}
+
+// A page has one window, which is the page: there is nothing to move, size
+// or close, and no native menus.
+@(private) _set_title :: proc(w: ^Window, title: string) {}
+@(private) _set_size :: proc(w: ^Window, size: [2]f32) {}
+@(private) _set_position :: proc(w: ^Window, pos: [2]f32) {}
+@(private) _set_pointer_position :: proc(w: ^Window, pos: [2]f32) {}
+@(private) _popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {}
+@(private) _close_window :: proc(w: ^Window) {}

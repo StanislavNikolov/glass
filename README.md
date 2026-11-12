@@ -17,11 +17,32 @@ gamepad input         | ❌      | ❌    | ❌      | ❌ | ❌
 window position       | ☑️      | ☑️    | 💀      | ❌ | ❌
 set_title()           | ☑️      | ☑️    | ❌      | ❌ | ❌
 set_icon()            | ❌      | ❌    | ❌      | ❌ | ❌
-hide/show/set_cursor()| ☑️      | ☑️    | ❌      | ❌ | ❌
+cursor, pointer_locked | ☑️      | ☑️    | ❌      | ☑️ | ❌
 set_min_size()        | ❌      | ❌    | ❌      | ❌ | ❌
 set_size()            | ☑️      | ❌    | ❌      | ❌ | ❌
 set_posisition()      | ☑️      | ❌    | 💀      | ❌ | ❌
+event list (w.events)  | ☑️      | ☑️    | ❌      | ☑️ | ❌
+text input, dead keys  | ☑️      | ☑️    | ❌      | ☑️ | ❌
+input method commits   | ☑️      | ☑️    | ❌      | ❌ | ❌
+OS double click timing | ☑️      | ☑️    | ❌      | ❌ | ❌
+focus tracking         | ☑️      | ☑️    | ❌      | ☑️ | ❌
+clipboard              | ☑️      | ☑️    | ❌      | in page | ❌
+frames only on demand  | ☑️      | ☑️    | ❌      | ☑️ | ❌
+hit_test (drag regions)| ☑️      | ☑️    | ❌      | ❌ | ❌
+unified titlebar       | ❌      | ☑️    | ❌      | ❌ | ❌
+popup_menu()           | ☑️      | ☑️    | ❌      | ❌ | ❌
 
 ☑️  - works!  
 ❌ - not yet implemented  
 💀 - cannot be implemented (not allowed)
+
+The whole public API is `glass/common.odin`; each `os_*.odin` implements the
+private procs it calls, so a backend that is missing one does not compile.
+
+Only the macOS backend has been run since the API was reworked (events,
+`Window_Options`, `request_frame`, `hit_test`, `cursor`). Windows, Wayland and
+the web type-check against it but are untested, and Wayland still has no
+input. An input method's composition in progress is not shown yet, only the
+text it commits.
+
+The macOS backend needs macOS 14 or later, for the view's display link.

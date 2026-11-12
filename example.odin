@@ -28,12 +28,18 @@ draw_rect :: proc(x, y, w, h: f32, c: [4]u8) {
 	gl.DrawArrays(gl.TRIANGLES, 0, 6)
 }
 
-/* This will be called with at the display's refresh rate. It might
- * change if the user moves the window to a different display. Window's
- * size, keyboard and mouse state will be updated before calling your
- * render.
+/* Called when there is something new: input, a resize, or because the last
+ * frame asked for another one. The window's size, keyboard and mouse state
+ * are up to date, and window.events lists what happened since the last call.
 */
 on_render :: proc() -> bool {
+	for e in window.events {
+		#partial switch e.kind {
+		case .Text:         fmt.println("typed", e.char)
+		case .Pointer_Down: fmt.println("button", e.button, "down at", e.pos, "clicks:", e.clicks, e.modifiers)
+		}
+	}
+
 	// fmt.println(window.size)
 	if window.theme == .Light {
 		gl.ClearColor(0.95, 0.95, 0.95, 1.0)
@@ -73,7 +79,9 @@ on_render :: proc() -> bool {
 		last = time.now()
 	}
 
-	// glass.set_cursor(window.position + window.size / 2)
+	// The ball is always moving, so always ask for the next frame. Without
+	// this glass would only call on_render again when there is input.
+	glass.request_frame(window)
 	return true
 }
 
@@ -124,8 +132,7 @@ setup :: proc() {
 
 main :: proc() {
 	/* Glass will do all the OS-specific stuff needed to create a window */
-	window = glass.create_window("Glass", 1200, 800, setup, on_render)
-	// glass.hide_cursor()
+	window = glass.create_window(setup, on_render, {title = "Glass", size = {1200, 800}})
 
 	// glass.set_position(window, 0)
 
