@@ -571,6 +571,19 @@ _create_window :: proc(w: ^Window) {
 	w.os_window->center()
 	_set_title(w, w.options.title)
 
+	// Remember where the window was. AppKit saves the frame (position and size)
+	// in the user defaults under the title on every move/resize, and
+	// setFrameUsingName: puts it back, kept on a screen that still exists.
+	// Centered at options.size until there is a saved frame. The delegate
+	// callbacks this triggers see no content view yet and do nothing; the size
+	// is read again in prepareOpenGL.
+	if w.options.title != "" {
+		name := NS.String.alloc()->initWithOdinString(w.options.title)
+		intrinsics.objc_send(bool, w.os_window, "setFrameUsingName:", name)
+		intrinsics.objc_send(bool, w.os_window, "setFrameAutosaveName:", name)
+		name->release()
+	}
+
 	// https://leopard-adc.pepas.com/documentation/Cocoa/Reference/ApplicationKit/Classes/NSOpenGLPixelFormat_Class/Reference/Reference.html
 	attributes := make([dynamic]i32, 0, 24, context.temp_allocator)
 	append(&attributes,
