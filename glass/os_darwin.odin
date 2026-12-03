@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import "core:dynlib"
+import "core:sys/posix"
 import NS "vendor:darwin/AppKit"
 import ObjC "core:sys/darwin/ObjectiveC"
 import gl "vendor:OpenGL"
@@ -547,7 +548,10 @@ _create_window :: proc(w: ^Window) {
 		dict := intrinsics.objc_send(^NS.Object, ns_class("NSDictionary"), "dictionaryWithObject:forKey:", no, cast(^NS.Object)NS.AT("ApplePressAndHoldEnabled"))
 		intrinsics.objc_send(nil, defaults, "registerDefaults:", dict)
 
-		opengl_lib, _ = dynlib.load_library("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL")
+		// RTLD_FIRST: look symbols up in OpenGL itself, not also in everything it
+		// links, which makes the ~500 lookups 0.8 ms instead of 22 ms.
+		RTLD_FIRST :: posix.RTLD_Flag_Bits(8) // 0x100 on darwin
+		opengl_lib = dynlib.Library(posix.dlopen("/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL", posix.RTLD_LOCAL + {.NOW, RTLD_FIRST}))
 		gl.load_up_to(4, 1, auto_cast set_proc_addr)
 		dynlib.unload_library(opengl_lib)
 	}
