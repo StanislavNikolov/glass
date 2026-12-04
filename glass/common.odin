@@ -45,6 +45,10 @@ Window_Options :: struct {
 	// the system's window buttons (see Window.window_controls). Use hit_test
 	// to say which parts of your own top bar drag the window.
 	unified_titlebar: bool,
+	// macOS, with unified_titlebar: the height in points of your own top bar.
+	// The window buttons sit in its middle, as far from the left edge as from
+	// the top. 0 leaves them where the system puts them.
+	titlebar_height: f32,
 }
 
 // What a point in the client area is, to the window manager.

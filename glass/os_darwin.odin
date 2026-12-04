@@ -2,6 +2,7 @@ package glass
 
 import "base:intrinsics"
 import "base:runtime"
+import "core:math"
 import "core:strings"
 import "core:dynlib"
 import "core:sys/posix"
@@ -143,6 +144,7 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 	w.titlebar.y = w.outer_size.y - w.size.y
 	w.window_controls = 0
 	if w.options.unified_titlebar {
+		place_window_controls(w)
 		// The title bar is still there, drawn over the top of the view.
 		layout := intrinsics.objc_send(NS.Rect, w.os_window, "contentLayoutRect")
 		w.titlebar.y = f32(winframe.size.height - layout.size.height) * w.scale
@@ -160,6 +162,39 @@ update_window_size_and_position :: proc "contextless" (w: ^Window) {
 				f32(c.size.height),
 			} * w.scale
 		}
+	}
+}
+
+// Moves the window buttons to the middle of a top bar options.titlebar_height
+// tall. AppKit puts them back whenever it lays the title bar out again (on
+// resize, a new title, the end of full screen), so this runs after each. The
+// view holding them grows to the bar's height: a button moved outside it would
+// draw but not take clicks.
+@(private)
+place_window_controls :: proc "contextless" (w: ^Window) {
+	h := NS.Float(w.options.titlebar_height)
+	if h <= 0 { return }
+	FULL_SCREEN :: NS.UInteger(1 << 14) // its buttons are in a bar of their own
+	if intrinsics.objc_send(NS.UInteger, w.os_window, "styleMask") & FULL_SCREEN != 0 { return }
+	buttons: [3]^NS.Object // close, minimize, zoom
+	for &b, i in buttons {
+		b = intrinsics.objc_send(^NS.Object, w.os_window, "standardWindowButton:", NS.UInteger(i))
+		if b == nil { return }
+	}
+	frame :: proc "contextless" (v: ^NS.Object) -> NS.Rect { return intrinsics.objc_send(NS.Rect, v, "frame") }
+	container := intrinsics.objc_send(^NS.Object, intrinsics.objc_send(^NS.Object, buttons[0], "superview"), "superview")
+	if container == nil { return }
+	// A layout still pending would put them back after this.
+	intrinsics.objc_send(nil, container, "layoutSubtreeIfNeeded")
+	first := frame(buttons[0])
+	step := frame(buttons[1]).origin.x - first.origin.x
+	margin := math.round((h - first.size.height) / 2)
+	c := frame(container)
+	c.size.height = h
+	c.origin.y = frame(w.os_window).size.height - h // AppKit's y goes up
+	intrinsics.objc_send(nil, container, "setFrame:", c)
+	for b, i in buttons {
+		intrinsics.objc_send(nil, b, "setFrameOrigin:", NS.Point{margin + NS.Float(i) * step, margin})
 	}
 }
 
@@ -548,6 +583,7 @@ _create_window :: proc(w: ^Window) {
 			NS.WindowDelegateTemplate {
 				windowDidResize = macos_cb_resize_or_move,
 				windowDidMove = macos_cb_resize_or_move,
+				windowDidExitFullScreen = macos_cb_resize_or_move,
 				windowDidBecomeKey = macos_cb_focus,
 				windowDidResignKey = macos_cb_focus,
 				windowShouldClose = macos_cb_should_close,
@@ -703,6 +739,7 @@ _set_title :: proc(w: ^Window, title: string) {
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
 	s->release()
+	place_window_controls(w)
 }
 
 @(private)
