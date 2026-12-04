@@ -47,6 +47,12 @@ macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.ob
 }
 
 draw_now :: proc "contextless" (w: ^Window) {
+	// The app's frame can resize the window, and AppKit reshapes the view
+	// right then: that frame is not over yet, the next tick draws.
+	@(static) drawing: bool
+	if drawing { return }
+	drawing = true
+	defer drawing = false
 	curr_window = w
 	intrinsics.objc_send(nil, w.glContext, "makeCurrentContext")
 	if (render()) {
@@ -252,6 +258,18 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 		curr_window.setup()
 	}
 	curr_window.prepared = true
+}
+
+// NSOpenGLView's surface has just changed size. Until something is drawn into
+// it the window shows it empty, so a frame is drawn now rather than at the
+// next tick.
+macos_cb_reshape :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
+	w := view2window[self]
+	if w == nil || !w.prepared { return }
+	intrinsics.objc_send(nil, w.glContext, "update")
+	update_window_size_and_position(w)
+	w.frame_wanted = true
+	draw_now(w)
 }
 
 macos_cb_theme :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
@@ -540,6 +558,7 @@ _create_window :: proc(w: ^Window) {
 		GlViewClass = ObjC.objc_allocateClassPair(intrinsics.objc_find_class("NSOpenGLView"), "CustomOpenGLView", 0)
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("drawRect:"), auto_cast macos_cb_drawrect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("prepareOpenGL"), auto_cast prepare_opengl, "v@:")
+		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("reshape"), auto_cast macos_cb_reshape, "v@:")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("glassTick:"), auto_cast macos_cb_tick, "v@:@")
 		ObjC.class_addMethod(GlViewClass, ObjC.sel_registerName("acceptsFirstResponder"), auto_cast macos_return_true_lol, "B@:")
 		// A click on an inactive window should do what it was aimed at, not just bring the window forward.
@@ -673,6 +692,11 @@ _create_window :: proc(w: ^Window) {
 	// The default, no need to call it
 	// intrinsics.objc_send(nil, w.glView, "setWantsBestResolutionOpenGLSurface:", cast(bool)true)
 	view2window[w.glView] = w
+	// While the window is resized, the last frame stays where it was, pinned
+	// to the top left, until one of the new size is drawn. The default
+	// stretches it to the new size, which moves and blurs everything.
+	intrinsics.objc_send(nil, w.glView, "setWantsLayer:", cast(bool)true)
+	intrinsics.objc_send(nil, w.glView, "setLayerContentsPlacement:", NS.Integer(11) /* NSViewLayerContentsPlacementTopLeft */)
 
 	w.os_window->setContentView(auto_cast w.glView)
 	w.os_window->makeKeyAndOrderFront(nil)
