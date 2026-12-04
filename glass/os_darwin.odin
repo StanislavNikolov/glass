@@ -28,6 +28,7 @@ _Window :: struct {
 	glContext: ^NS.Object,
 	link: ^NS.Object,    // CADisplayLink from the view: ticks on the main thread at the refresh rate of the window's screen
 	link_running: bool,
+	prepared: bool,      // prepareOpenGL has run, and the app's setup with it
 	menu: ^NS.Menu, // Built by popup_menu, waiting for macos_cb_show_menu
 	menu_at: NS.Point,
 	cursor_hidden: bool, // NSCursor hide/unhide must be balanced
@@ -41,10 +42,14 @@ GlViewClass: NS.Class
 view2window: map[^intrinsics.objc_object]^Window
 
 macos_cb_drawrect :: proc "c" (self: ^intrinsics.objc_object, cmd: intrinsics.objc_selector, rect: NS.Rect) {
-	curr_window = view2window[self]
-	intrinsics.objc_send(nil, curr_window.glContext, "makeCurrentContext")
+	draw_now(view2window[self])
+}
+
+draw_now :: proc "contextless" (w: ^Window) {
+	curr_window = w
+	intrinsics.objc_send(nil, w.glContext, "makeCurrentContext")
 	if (render()) {
-		intrinsics.objc_send(nil, curr_window.glContext, "flushBuffer")
+		intrinsics.objc_send(nil, w.glContext, "flushBuffer")
 	}
 }
 
@@ -62,12 +67,21 @@ _wake :: proc "contextless" (w: ^Window) {
 	w.link_running = true
 }
 
-// The display link's tick, on the main thread.
+// The display link's tick, on the main thread. The frame is drawn here and
+// now, not left to AppKit's display pass (setNeedsDisplay:): that pass comes
+// when it comes, a little after the tick or a little later, and a frame that
+// misses a refresh waits a whole one, so frames came unevenly. drawRect: is
+// still for what AppKit asks for itself, and for the first frame after idle.
+// Until the view is prepared it is AppKit's too: the link can tick before
+// prepareOpenGL, and the app's setup has not run then.
 macos_cb_tick :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc_selector, link: ^NS.Object) {
 	w := view2window[self]
 	if w == nil { return }
-	if w.frame_wanted {
+	w.refresh = f32(intrinsics.objc_send(f64, link, "targetTimestamp") - intrinsics.objc_send(f64, link, "timestamp"))
+	if w.frame_wanted && !w.prepared {
 		intrinsics.objc_send(nil, cast(^NS.Object)self, "setNeedsDisplay:", cast(bool)true)
+	} else if w.frame_wanted {
+		draw_now(w)
 	} else {
 		intrinsics.objc_send(nil, link, "setPaused:", cast(bool)true)
 		w.link_running = false
@@ -202,6 +216,7 @@ prepare_opengl :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {
 	if curr_window.setup != nil {
 		curr_window.setup()
 	}
+	curr_window.prepared = true
 }
 
 macos_cb_theme :: proc "c" (self: ^intrinsics.objc_object, _cmd: rawptr) {

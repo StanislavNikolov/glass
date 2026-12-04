@@ -92,6 +92,7 @@ Window :: struct {
 	window_controls: [4]f32,
 	last_render: time.Time,
 	dt: f32, // Time (in seconds) since last render() call
+	refresh: f32, // Seconds between the screen's refreshes; 0 where it is not known
 
 	options: Window_Options, // as given to create_window
 
