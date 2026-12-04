@@ -144,9 +144,13 @@ Event :: struct {
 	button:    int,       // 0 left, 1 right, 2 middle
 	clicks:    int,       // 1, 2, 3... for single, double, triple clicks
 	delta:     [2]f32,    // Pointer_Move: how far it moved. Keeps coming while pointer_locked, when pos stands still.
-	// Positive scrolls toward left/up.
+	// Positive scrolls toward left/up. A touchpad (or Magic Mouse) scrolls by
+	// pixels, a mouse wheel by lines: an event has one or the other. A
+	// touchpad's scrolling goes on after the fingers lift, as momentum the
+	// system adds, still in pixels: momentum marks those events.
 	scroll_pixels: [2]f32, // Precise deltas in the same pixels as pos and size.
 	scroll_lines:  [2]f32, // Horizontal columns / vertical rows; may be fractional.
+	momentum:      bool,
 }
 
 Pointer :: struct {
@@ -158,6 +162,7 @@ Pointer :: struct {
 	// Accumulated since the last render; positive scrolls toward left/up.
 	scroll_pixels: [2]f32, // Precise deltas in the same pixels as pos and size.
 	scroll_lines:  [2]f32, // Horizontal columns / vertical rows; may be fractional.
+	momentum: bool,        // every scroll since the last render was momentum, after the fingers lifted
 	tilt: [2]f32,
 	pressure: f32,
 	down: bool, // if false, then the pointer is hovering.
@@ -350,6 +355,7 @@ push_event :: proc "contextless" (w: ^Window, e: Event, from: ^Pointer = nil) {
 		p.pos = e.pos
 		p.dpos += e.delta
 	case .Scroll:
+		p.momentum = e.momentum && (p.momentum || p.scroll_pixels == 0 && p.scroll_lines == 0)
 		p.scroll_pixels += e.scroll_pixels
 		p.scroll_lines += e.scroll_lines
 	}
@@ -399,6 +405,7 @@ render :: proc "contextless" () -> (rendered: bool) {
 		p.dpos = 0
 		p.scroll_pixels = 0
 		p.scroll_lines = 0
+		p.momentum = false
 	}
 	if w.cursor != w.applied_cursor || w.pointer_locked != w.applied_lock {
 		context = w.odin_context

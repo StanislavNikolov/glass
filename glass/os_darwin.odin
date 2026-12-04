@@ -416,8 +416,9 @@ macos_cb_mouse :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.obj
 			push_event(w, {kind = .Pointer_Move, pos = pos, modifiers = mods, delta = delta})
 		case .ScrollWheel:
 			delta := [2]f32{f32(event->scrollingDeltaX()), f32(event->scrollingDeltaY())}
+			momentum := intrinsics.objc_send(NS.UInteger, event, "momentumPhase") != 0
 			if event->hasPreciseScrollingDeltas() {
-				push_event(w, {kind = .Scroll, pos = pos, modifiers = mods, scroll_pixels = delta * w.scale})
+				push_event(w, {kind = .Scroll, pos = pos, modifiers = mods, scroll_pixels = delta * w.scale, momentum = momentum})
 			} else {
 				push_event(w, {kind = .Scroll, pos = pos, modifiers = mods, scroll_lines = delta})
 			}
