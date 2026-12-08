@@ -34,6 +34,7 @@ _Window :: struct {
 	menu_at: NS.Point,
 	cursor_hidden: bool, // NSCursor hide/unhide must be balanced
 	marked_text: bool,   // an input method is composing
+	using headless_window: _Headless_Window, // see headless_darwin.odin
 }
 
 // Global state
@@ -68,6 +69,7 @@ long as a frame is still wanted, and pauses itself when one is not.
 */
 @(private)
 _wake :: proc "contextless" (w: ^Window) {
+	if headless { return } // the loop sees frame_wanted
 	if w.link_running || w.link == nil { return }
 	intrinsics.objc_send(nil, w.glView, "setNeedsDisplay:", cast(bool)true)
 	intrinsics.objc_send(nil, w.link, "setPaused:", cast(bool)false)
@@ -97,6 +99,7 @@ macos_cb_tick :: proc "c" (self: ^intrinsics.objc_object, _cmd: ^intrinsics.objc
 
 @(private)
 _wake_at :: proc(w: ^Window, after_seconds: f32) {
+	if headless { return } // the loop sees wake_at
 	// One pending timer per window: the earlier request replaces the later.
 	intrinsics.objc_send(nil, ns_class("NSObject"), "cancelPreviousPerformRequestsWithTarget:selector:object:",
 		cast(^NS.Object)w.glView, intrinsics.objc_find_selector("glassWake"), cast(^NS.Object)nil)
@@ -549,6 +552,11 @@ set_proc_addr :: proc (ptr: ^rawptr, name: cstring) {
 }
 
 _create_window :: proc(w: ^Window) {
+	if headless || app == nil && headless_wanted(w.options) {
+		headless = true
+		headless_create_window(w)
+		return
+	}
 	if app == nil {
 		app = NS.Application_sharedApplication() // Slow! 50+ ms
 		app->setActivationPolicy(.Regular)
@@ -734,6 +742,7 @@ _create_window :: proc(w: ^Window) {
 
 @(private)
 _run :: proc() {
+	if headless { headless_run(); return }
 	assert(app != nil, "call glass.create_window() first")
 	// Started from a terminal, a new app would open behind it.
 	intrinsics.objc_send(nil, app, "activateIgnoringOtherApps:", cast(bool)true)
@@ -742,11 +751,13 @@ _run :: proc() {
 
 @(private)
 _close_window :: proc(w: ^Window) {
+	if headless { headless_close_window(w); return }
 	intrinsics.objc_send(nil, w.os_window, "close")
 }
 
 @(private)
 _set_position :: proc(w: ^Window, pos: [2]f32) {
+	if headless { w.position = pos; return }
 	screen := intrinsics.objc_send(^NS.Screen, w.os_window, "screen")
 	top_left := NS.Point{NS.Float(pos.x / w.scale), screen->frame().size.height - NS.Float(pos.y / w.scale)}
 	intrinsics.objc_send(nil, w.os_window, "setFrameTopLeftPoint:", top_left)
@@ -754,11 +765,13 @@ _set_position :: proc(w: ^Window, pos: [2]f32) {
 
 @(private)
 _set_size :: proc(w: ^Window, size: [2]f32) {
+	if headless { headless_set_size(w, size); return }
 	intrinsics.objc_send(nil, w.os_window, "setContentSize:", NS.Size{NS.Float(size.x / w.scale), NS.Float(size.y / w.scale)})
 }
 
 @(private)
 _set_title :: proc(w: ^Window, title: string) {
+	if headless { return }
 	s := NS.String.alloc()
 	s = s->initWithOdinString(title)
 	w.os_window->setTitle(s)
@@ -768,6 +781,7 @@ _set_title :: proc(w: ^Window, title: string) {
 
 @(private)
 _popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
+	if headless { return } // no menu to show; nothing is ever picked
 	if w.menu != nil { w.menu->release() }
 	w.menu = NS.Menu.alloc()->init()
 	for title, i in items {
@@ -793,6 +807,7 @@ _popup_menu :: proc(w: ^Window, items: []string, pos: [2]f32) {
 
 @(private)
 _set_pointer_position :: proc(w: ^Window, pos: [2]f32) {
+	if headless { w.pointer.pos = pos; return }
 	// Global display points, measured down from the top of the main display.
 	p := (w.position + pos) / w.scale
 	WarpMouseCursorPosition(NS.Point{NS.Float(p.x), NS.Float(p.y)})
@@ -832,6 +847,7 @@ ns_cursor :: proc "contextless" (cursor: Cursor) -> ^NS.Object {
 
 @(private)
 _apply_cursor :: proc(w: ^Window) {
+	if headless { return }
 	hide := w.cursor == .Hidden || w.pointer_locked
 	if hide != w.cursor_hidden {
 		if hide { intrinsics.objc_send(nil, ns_class("NSCursor"), "hide") }
@@ -849,6 +865,7 @@ _apply_cursor :: proc(w: ^Window) {
 
 @(private)
 _clipboard_set :: proc(text: string) {
+	if headless { headless_clipboard_set(text); return }
 	pb := intrinsics.objc_send(^NS.Object, ns_class("NSPasteboard"), "generalPasteboard")
 	intrinsics.objc_send(NS.Integer, pb, "clearContents")
 	str := NS.String.alloc()->initWithOdinString(text)
@@ -858,6 +875,7 @@ _clipboard_set :: proc(text: string) {
 
 @(private)
 _clipboard_get :: proc(allocator: runtime.Allocator) -> string {
+	if headless { return strings.clone(headless_clipboard, allocator) }
 	pb := intrinsics.objc_send(^NS.Object, ns_class("NSPasteboard"), "generalPasteboard")
 	str := intrinsics.objc_send(^NS.String, pb, "stringForType:", NS.AT("public.utf8-plain-text"))
 	if str == nil { return "" }

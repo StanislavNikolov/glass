@@ -31,6 +31,7 @@ frames only on demand  | ☑️      | ☑️    | ❌      | ☑️ | ❌
 hit_test (drag regions)| ☑️      | ☑️    | ❌      | ❌ | ❌
 unified titlebar       | ❌      | ☑️    | ❌      | ❌ | ❌
 popup_menu()           | ☑️      | ☑️    | ❌      | ❌ | ❌
+headless (offscreen)   | ❌      | ☑️    | ❌      | ❌ | ❌
 
 ☑️  - works!  
 ❌ - not yet implemented  
@@ -46,3 +47,22 @@ input. An input method's composition in progress is not shown yet, only the
 text it commits.
 
 The macOS backend needs macOS 14 or later, for the view's display link.
+
+## Headless
+
+For tests and CI, a window can run with nothing on screen. There is no
+NSApplication, no window and no Dock icon, and it never takes focus. The app
+draws into an offscreen framebuffer on its own CGL context, so `glReadPixels`
+still sees every frame. Turn it on with `Window_Options.headless`, or for any
+glass app without changing its code:
+
+```bash
+GLASS_HEADLESS=1 ./app            # offscreen
+GLASS_HEADLESS_SCALE=2 ...        # pixels per point (default 1)
+GLASS_HEADLESS_FPS=0 ...          # frames back to back (default: paced at 60)
+```
+
+No input arrives from the OS, so the app has to drive itself (frost's
+`FROST_SCRIPT` does). `set_size` resizes the framebuffer. The clipboard is
+private to the process, and cursors and menus do nothing. macOS only for now
+(`glass/headless_darwin.odin`).

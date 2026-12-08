@@ -49,6 +49,10 @@ Window_Options :: struct {
 	// The window buttons sit in its middle, as far from the left edge as from
 	// the top. 0 leaves them where the system puts them.
 	titlebar_height: f32,
+	// No window on screen: draw offscreen, take no focus, take no input.
+	// For tests. GLASS_HEADLESS=1 turns it on without changing the app.
+	// macOS only for now.
+	headless: bool,
 }
 
 // What a point in the client area is, to the window manager.
