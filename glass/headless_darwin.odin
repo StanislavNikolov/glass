@@ -15,6 +15,8 @@ variable, so any glass app can be run headless without changing its code.
 	                         0 runs them back to back, as fast as they go)
 
 Nothing reports input: the app drives itself (frost's FROST_SCRIPT does).
+The loop runs the main run loop between frames, as AppKit's would, so work
+put on the main queue (a dispatch source reading a pipe, say) still happens.
 The clipboard is private to the process, so a test never touches the user's.
 */
 
@@ -24,6 +26,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
+import cf "core:sys/darwin/CoreFoundation"
 import "base:runtime"
 import gl "vendor:OpenGL"
 
@@ -149,6 +152,9 @@ headless_resize_fbo :: proc(w: ^Window) {
 @(private)
 headless_run :: proc() {
 	for {
+		// Work queued for the main thread: one item each pass, so a busy app
+		// still gets it while frames keep coming.
+		cf.RunLoopRunInMode(cf.kRunLoopDefaultMode, 0, true)
 		open := 0
 		next_tick := time.Time{}
 		now := time.now()
@@ -192,7 +198,11 @@ headless_run :: proc() {
 		if next_tick == {} || time.diff(now, next_tick) > 0 {
 			nap := 10 * time.Millisecond
 			if next_tick != {} { nap = min(nap, time.diff(now, next_tick)) }
-			time.sleep(nap)
+			// Waiting in the run loop wakes for main-queue work at once. With
+			// nothing in it to wait on, it returns right away: sleep instead.
+			if cf.RunLoopRunInMode(cf.kRunLoopDefaultMode, f64(nap) / 1e9, true) == .Finished {
+				time.sleep(nap)
+			}
 		}
 	}
 }
